@@ -1,92 +1,48 @@
-// This fixed, CSP-hashed enhancement changes presentation only. Audit data is not executed.
+// Melhoria fixa do HTML entregue, autorizada pela CSP por hash. Só mexe na apresentação: nenhum dado
+// auditado é executado. Sem JavaScript o relatório continua completo (os botões de copiar apenas somem).
 function enhanceReportView() {
   'use strict';
-  const cards = [...document.querySelectorAll('[data-report-issue]')];
-  const groups = [...document.querySelectorAll('[data-report-item-group]')];
-  const metrics = [...document.querySelectorAll('[data-report-metric]')];
-  const details = [...document.querySelectorAll('details')];
-  const status = document.querySelector('[data-report-filter-status]');
-  let selected = null;
-  let printState = null;
-
-  function update() {
-    const checks = new Set();
-    for (const card of cards) {
-      card.hidden = selected !== null && card.dataset.result !== selected;
-      if (!card.hidden) checks.add(card.dataset.reportCheckKey);
-    }
-    for (const group of groups) {
-      group.hidden = ![...group.querySelectorAll('[data-report-issue]')].some(card => !card.hidden);
-    }
-    for (const metric of metrics) {
-      metric.setAttribute('aria-pressed', String(metric.dataset.reportMetric === selected));
-    }
-    if (status) status.textContent = `${checks.size} ${checks.size === 1 ? 'verificação visível' : 'verificações visíveis'}. Os totais do sumário e os dados originais não mudam com os filtros.`;
-  }
-
-  for (const metric of metrics) {
-    metric.addEventListener('click', () => {
-      selected = selected === metric.dataset.reportMetric ? null : metric.dataset.reportMetric;
-      update();
-    });
-  }
-  for (const clear of document.querySelectorAll('[data-report-clear-filters]')) {
-    clear.addEventListener('click', () => { selected = null; update(); });
-  }
+  // Link interno para algo dentro de um bloco recolhido: abre o bloco e leva o foco até o destino.
   for (const link of document.querySelectorAll('a[href^="#"]')) {
     link.addEventListener('click', event => {
       const target = document.getElementById(link.getAttribute('href').slice(1));
       if (!target) return;
       event.preventDefault();
-      selected = null;
-      update();
       for (let node = target; node; node = node.parentElement) {
         if (node.tagName === 'DETAILS') node.open = true;
       }
-      target.setAttribute('tabindex', '-1');
+      if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: 'start' });
     });
   }
-  function beforePrint() {
-    if (printState) return;
-    printState = { selected, open: details.map(detail => detail.open) };
-    selected = null;
-    update();
-    for (const detail of details) detail.open = true;
-  }
-  function afterPrint() {
-    if (!printState) return;
-    selected = printState.selected;
-    details.forEach((detail, index) => { detail.open = printState.open[index]; });
-    printState = null;
-    update();
-  }
-  window.addEventListener('beforeprint', beforePrint);
-  window.addEventListener('afterprint', afterPrint);
-  for (const button of document.querySelectorAll('[data-report-print-summary]')) {
+  // Copiar o texto para citação: a área de transferência quando o navegador permite; senão, o texto fica
+  // selecionado para a pessoa copiar.
+  for (const button of document.querySelectorAll('[data-findings-copy]')) {
     button.addEventListener('click', () => {
-      if (printState) return;
-      const previousLayout = document.body.getAttribute('data-print-layout');
-      const previousTitle = document.title;
+      const text = button.getAttribute('data-copy-text') || '';
+      const done = () => { button.textContent = 'Texto copiado'; };
+      const manual = () => {
+        const paragraph = button.parentElement && button.parentElement.querySelector('[data-findings-citation]');
+        if (paragraph) {
+          const range = document.createRange();
+          range.selectNodeContents(paragraph);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+        button.textContent = 'Texto selecionado: copie com Ctrl+C';
+      };
       try {
-        beforePrint();
-        document.body.setAttribute('data-print-layout', 'summary');
-        document.title = 'Resumo executivo — Audita Acessibilidade';
-        window.print();
-      } catch {
-        const printStatus = document.querySelector('[data-report-print-status]');
-        if (printStatus) printStatus.textContent = 'Não foi possível abrir a impressão. Use a exportação completa ou tente novamente.';
-      } finally {
-        afterPrint();
-        document.title = previousTitle;
-        if (previousLayout === null) document.body.removeAttribute('data-print-layout');
-        else document.body.setAttribute('data-print-layout', previousLayout);
-      }
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(text).then(done, manual);
+          return;
+        }
+      } catch { /* cai na seleção manual */ }
+      manual();
     });
   }
-  update();
 }
 
 export const REPORT_VIEW_SCRIPT = `'use strict';\n(${enhanceReportView.toString()})();`;
-export const REPORT_VIEW_SCRIPT_CSP_HASH = 'sha256-MbRep5FCh62Pl6yINMSGQlr6Kuyl629dRlYacsMCgYc=';
+export const REPORT_VIEW_SCRIPT_CSP_HASH = 'sha256-d2BJveECHqaUGDPuEf5pUh622r3FZogPPNmjn1NbYt8=';

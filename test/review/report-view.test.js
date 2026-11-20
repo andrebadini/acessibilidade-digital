@@ -28,6 +28,10 @@ const ATTACHED_COPY_RELOADED_MESSAGE = 'A auditoria foi executada em uma cópia 
 const ATTACHED_COPY_EVIDENCE_ONLY_MESSAGE = 'A página foi avaliada em uma cópia temporária já removida. O destaque ao vivo não está disponível; consulte as capturas e os seletores registrados no momento da auditoria.';
 const ATTACHED_COPY_RETURN_MESSAGE = 'Retorno e destaque na aba original indisponíveis: a auditoria usou uma cópia temporária e não alterou a aba original.';
 
+function visibleText(html) {
+  return html.replace(/<style[^>]*>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>/gu, ' ').replace(/<[^>]*>/gu, ' ')
+    .replace(/&amp;/gu, '&').replace(/&lt;/gu, '<').replace(/&gt;/gu, '>').replace(/&quot;/gu, '"').replace(/&#39;/gu, "'").replace(/\s+/gu, ' ');
+}
 
 for (const producer of ['1.1.13', 'não disponível']) {
   test(`visible reports preserve recorded producer ${producer} without rewriting evidence`, async () => {
@@ -36,63 +40,58 @@ for (const producer of ['1.1.13', 'não disponível']) {
     assert.equal(model.versions.extension, producer);
     const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
     const root = renderReportView({ view, document: new Document(), onExport() {} });
-    assert.ok(root.textContent.includes(`Versão da extensão que realizou a auditoria: ${producer}`));
+    const fact = root.querySelector('[data-report-fact="Versão da extensão que realizou a auditoria"]');
+    assert.equal(fact.querySelector('dd').textContent, producer);
     for (const forPrint of [false, true]) {
       const html = renderHtmlReport(model, { reportView: view, forPrint });
-      const visibleText = html.replace(/<style[^>]*>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>/gu, '').replace(/<[^>]*>/gu, '');
-      assert.ok(visibleText.includes(`Versão da extensão que realizou a auditoria: ${producer}`));
+      assert.ok(html.includes(`<dt>Versão da extensão que realizou a auditoria</dt><dd>${producer}</dd>`));
     }
     assert.equal(JSON.stringify(model), before);
   });
 }
 
-test('proveniência registrada no modelo chega ao relatório entregue: método, viewport, ledger e notas editoriais', async () => {
+test('o método e as fontes chegam às três saídas em poucas linhas, sem impressões digitais nem notas editoriais', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const surfaces = [['aba', root.textContent]];
+  const surfaces = [['aba', root.querySelector('[data-report-section="7"]').textContent]];
   for (const forPrint of [false, true]) {
     const html = renderHtmlReport(model, { reportView: view, forPrint });
-    const visibleText = html.replace(/<style[^>]*>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>/gu, ' ').replace(/<[^>]*>/gu, ' ');
-    surfaces.push([`entregue forPrint=${forPrint}`, visibleText]);
+    const method = html.slice(html.indexOf('id="report-section-7"'));
+    surfaces.push([`entregue forPrint=${forPrint}`, visibleText(method.slice(0, method.indexOf('</section>')))]);
   }
   const { viewport } = model.environment;
   const expected = [
-    `Método: ${model.methodology.name}.`,
-    `Regras próprias: ${model.methodology.coreRuleCount}.`,
-    `Itens normativos: ${model.methodology.itemCount}.`,
-    `Viewport observado: ${viewport.width} × ${viewport.height} CSS px; escala ${viewport.deviceScaleFactor}.`,
-    'Ledger normativo',
-    'Notas de integridade normativa',
+    `${model.methodology.coreRuleCount} regras próprias`,
+    `${model.methodology.itemCount} itens da ABNT NBR 17225:2025`,
+    `Área de visualização observada: ${viewport.width} × ${viewport.height} CSS px; escala ${viewport.deviceScaleFactor}.`,
+    'Fontes oficiais',
+    ...model.normative.sources.map(source => source.title),
   ];
-  for (const source of model.normative.sources.filter(entry => entry.localCopy)) {
-    expected.push(source.localCopy.fileName, source.localCopy.sha256);
-  }
-  for (const note of model.normative.editorialNotes) {
-    expected.push(note.itemId, note.printed, note.normalized);
-  }
   for (const [surface, text] of surfaces) {
     const flat = text.replace(/\s+/gu, ' ');
-    for (const fragment of expected) {
-      assert.ok(flat.includes(fragment), `${surface} deve registrar a proveniência ${JSON.stringify(fragment)}`);
+    for (const fragment of expected) assert.ok(flat.includes(fragment), `${surface} deve trazer ${JSON.stringify(fragment)}`);
+    for (const source of model.normative.sources.filter(entry => entry.localCopy)) {
+      assert.equal(flat.includes(source.localCopy.sha256), false, `${surface} não imprime impressão digital da cópia local`);
     }
+    assert.doesNotMatch(flat, /Ledger normativo|Notas de integridade|SHA-256|hash/iu);
+    assert.ok(flat.split(' ').length < 220, `${surface}: método e limites cabem em poucas linhas`);
   }
 });
 
-test('checklist has didactic guidance separately from findings and only a compact reference in the PDF', async () => {
+test('as perguntas gerais ainda sem resposta viram uma linha com a contagem e onde respondê-las', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
+  assert.ok(view.checklist.length > 0);
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const checklist = root.querySelector('[data-report-checklist]');
-  assert.ok(checklist);
-  assert.ok(checklist.querySelectorAll('[data-checklist-question]').length > 0);
-  assert.doesNotMatch(checklist.textContent, /undefined/u);
-  assert.equal(checklist.querySelectorAll('[data-report-issue]').length, 0);
-  const html = renderHtmlReport(model, { reportView: view });
-  const print = renderHtmlReport(model, { reportView: view, forPrint: true });
-  assert.match(html, /data-checklist-question/u);
-  assert.doesNotMatch(print, /<details[^>]*data-checklist-question/u);
-  assert.match(print, /Checklist separado/u);
+  assert.equal(root.querySelectorAll('[data-checklist-question]').length, 0);
+  assert.match(root.querySelector('[data-review-counts]').textContent,
+    new RegExp(`${view.checklist.length} perguntas gerais do checklist.*verificação guiada`, 'u'));
+  for (const forPrint of [false, true]) {
+    const html = renderHtmlReport(model, { reportView: view, forPrint });
+    assert.doesNotMatch(html, /data-checklist-question|data-report-checklist/u);
+    assert.match(visibleText(html), new RegExp(`Falta responder: ${view.checklist.length} perguntas gerais do checklist`, 'u'));
+  }
 });
 
 test('live and exported label comparisons preserve separate recorded pairs without changing the model', async () => {
@@ -104,25 +103,27 @@ test('live and exported label comparisons preserve separate recorded pairs witho
   assert.equal(pairs.length, 2);
   assert.match(pairs[0].textContent, /Texto visível registrado: “Buscar”.*Nome acessível registrado: “Pesquisar”/u);
   assert.match(pairs[1].textContent, /Texto visível registrado: “Salvar <rascunho>”.*Nome acessível registrado: “Enviar & continuar”/u);
-  assert.notEqual(pairs[0].getAttribute('data-report-label-comparison'), pairs[1].getAttribute('data-report-label-comparison'));
   for (const forPrint of [false, true]) {
     const html = renderHtmlReport(model, { reportView: view, forPrint });
-    assert.equal((html.match(/data-report-label-comparison=/gu) ?? []).length, forPrint ? 0 : 2);
-    if (!forPrint) assert.match(html, /Texto visível registrado: “Salvar &lt;rascunho&gt;”/u);
+    // A comparação é o próprio achado do item 5.13.7: fica no cartão, na tela, no HTML e no PDF.
+    assert.equal((html.match(/data-report-label-comparison=/gu) ?? []).length, 2);
+    assert.match(html, /Texto visível registrado: “Salvar &lt;rascunho&gt;”/u);
     assert.doesNotMatch(html, /<rascunho>/u);
   }
   assert.equal(JSON.stringify(model), before);
 });
 
-test('live evidence annex shows individual receipt time and local-clock qualification without inventing old times', async () => {
+test('a galeria de capturas da tela mostra a data e a hora locais da captura sem inventar horário antigo', async () => {
   const { model, summary } = await fixture({ mutateDraft(draft) {
     draft.evidence[0].metadata.captureReceivedAt = '2026-08-26T14:00:30.000Z';
   } });
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
   const annex = root.querySelector('[data-report-annex]');
-  assert.match(annex.textContent, /Captura recebida pela extensão \(UTC\): 2026-08-26T14:00:30\.000Z — relógio local; não certificado/u);
-  assert.match(annex.textContent, /Instante individual da captura: não registrado/u);
+  assert.equal(annex.getAttribute('open'), null, 'a galeria começa recolhida');
+  assert.ok(annex.textContent.includes('26/08/2026, 10:00:30 (America/Cuiaba, UTC−04:00) (relógio do computador)'));
+  assert.match(annex.textContent, /Não registrada para esta captura; vale a data da auditoria\./u);
+  assert.doesNotMatch(annex.textContent, /SHA-256|hash|ev-control|ev-full/iu);
 });
 
 test('export deletion is an explicit unchecked choice next to export and is reset by a fresh view', async () => {
@@ -223,64 +224,63 @@ test('formats the report could not prepare stay visible but disabled with the re
   assert.deepEqual(calls.at(-1), { formats: ['html', 'json'], deleteAfterCompleteExport: false });
 });
 
-test('downloaded HTML is interactive while the same print projection is script-free and expanded', async () => {
+test('o HTML entregue tem o script fixo e só recolhe o que é secundário; a versão de impressão não tem script nem recolhidos', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const html = renderHtmlReport(model, { reportView: view });
-  assert.equal((html.match(/<button[^>]+data-report-metric=/g) ?? []).length, 4);
   assert.ok(html.includes(`<script>${REPORT_VIEW_SCRIPT}</script>`));
   assert.ok(html.includes(`script-src '${REPORT_VIEW_SCRIPT_CSP_HASH}'`));
-  assert.match(html, /data-report-clear-filters/);
-  assert.match(html, /<button[^>]+data-report-print-summary/);
-  assert.match(html, /Resumo executivo — não substitui o relatório completo/u);
-  assert.match(html, /<details data-report-matrix>/);
+  assert.doesNotMatch(html, /data-report-filter|data-report-print-summary|<meter\b/u);
+  assert.match(html, /<details class="more screen-only" data-report-matrix="" data-screen-only="">/u);
+  // Tudo o que fica recolhido no HTML é secundário e sai do PDF.
+  for (const match of html.matchAll(/<details\b[^>]*>/gu)) assert.match(match[0], /data-screen-only/u);
   const print = renderHtmlReport(model, { reportView: view, forPrint: true });
-  assert.doesNotMatch(print, /<script\b|script-src/);
-  assert.doesNotMatch(print, /<button[^>]+data-report-print-summary|<body[^>]+data-print-layout="summary"/u);
-  assert.ok([...print.matchAll(/<details\b[^>]*>/g)].every(match => /\bopen\b/.test(match[0])));
-  assert.equal((print.match(/data-report-issue /g) ?? []).length, (html.match(/data-report-issue /g) ?? []).length);
-  assert.ok(print.includes(view.modelHash));
+  assert.doesNotMatch(print, /<script\b|script-src/u);
+  assert.doesNotMatch(print, /<details\b|<button\b/u, 'o essencial não fica recolhido e o PDF não tem botões');
+  assert.equal((print.match(/data-report-item-card=/gu) ?? []).length, (html.match(/data-report-item-card=/gu) ?? []).length);
+  assert.equal(print.includes(view.modelHash), false);
+  assert.equal(html.includes(view.modelHash), false);
 });
 
-test('PDF presents grouped review guidance without repeating the per-occurrence technical dossier', async () => {
-  const {model,summary} = await fixture();
-  const view=buildReportView({model,summary,modelRevision:1,modelHash:model.integrity.canonicalModelHash});
-  const html=renderHtmlReport(model,{reportView:view});
-  const print=renderHtmlReport(model,{reportView:view,forPrint:true});
-  assert.match(html,/data-report-occurrence-technical=/u);
-  assert.doesNotMatch(print,/data-report-occurrence-technical=/u);
-  assert.match(print,/PDF de leitura/u);
-  assert.match(html,/data-results-overview/u);
-  assert.match(print,/data-automatic-score/u);
-  for (const page of model.pages) {
-    assert.ok(print.includes(page.timestamps.startedAt));
-    assert.ok(print.includes(page.timestamps.endedAt));
-    assert.ok(print.includes(page.finalUrl));
+test('nenhuma saída repete o dossiê técnico por ocorrência: motor, regra, versão e IDs ficam no JSON', async () => {
+  const { model, summary } = await fixture({ mutateDraft: withElementFrame });
+  const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
+  const root = renderReportView({ view, document: new Document(), onExport() {} });
+  const surfaces = [['aba', root.textContent]];
+  for (const forPrint of [false, true]) surfaces.push([`forPrint=${forPrint}`, visibleText(renderHtmlReport(model, { reportView: view, forPrint }))]);
+  for (const [surface, text] of surfaces) {
+    assert.doesNotMatch(text, /ID da ocorrência|ID da evidência|Proveniência|Motor |Regra |detalhes técnicos|occ-focus|ev-control|ev-full/u, surface);
+    assert.doesNotMatch(text, /Exemplo hipotético|Registre a conclusão, a evidência/u, `${surface}: sem passos longos de revisão`);
+    assert.equal((text.match(/não é certificação de conformidade/gu) ?? []).length, 1, `${surface}: uma ressalva só`);
   }
-  const root=renderReportView({view,document:new Document(),onExport(){}});
-  assert.ok(root.querySelector('[data-results-overview]'));
-  assert.equal((print.match(/data-report-issue /gu)??[]).length,(html.match(/data-report-issue /gu)??[]).length);
+  for (const forPrint of [false, true]) {
+    assert.doesNotMatch(renderHtmlReport(model, { reportView: view, forPrint }), /data-report-occurrence-technical|data-report-technical/u);
+  }
 });
 
-test('report uses proportional result bars and collapses the full matrix without losing rows', async () => {
+test('o resumo desenha a barra dos requisitos em proporção e a matriz completa fica recolhida, sem perder linhas', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const total = Object.values(view.executive.counts).reduce((sum, count) => sum + count.checkKeys, 0);
-  const meters = root.querySelectorAll('meter');
-  assert.equal(meters.length, 4);
-  assert.ok(meters.every(meter => Number(meter.getAttribute('max')) === Math.max(1, total)));
-  assert.equal(root.querySelector('details[data-report-matrix]').getAttribute('open'), null);
-  assert.equal(root.querySelector('details[data-report-matrix]').querySelector('tbody').querySelectorAll('tr').length, 146);
-  const annex = root.querySelector('details[data-report-annex]');
-  assert.equal(annex.getAttribute('open'), null);
-  root.querySelector('[data-report-consult-evidence]').click();
-  assert.equal(annex.getAttribute('open'), '');
+  const board = view.findingsBoard.scoreboard;
+  const bar = root.querySelector('[data-requirements-bar]');
+  const widths = bar.querySelectorAll('rect').map(rect => Number(rect.getAttribute('width')));
+  const counts = [board.notMet, board.met, board.notApplicable, board.pending].filter(count => count > 0);
+  assert.equal(widths.length, counts.length);
+  widths.forEach((width, index) => assert.ok(Math.abs(width - 1000 * counts[index] / board.requirements) < 0.2));
+  assert.match(bar.querySelector('svg').getAttribute('aria-label'), new RegExp(`Dos ${board.requirements} requisitos da norma`, 'u'));
+  assert.deepEqual(bar.querySelectorAll('[data-findings-tone]').map(item => item.getAttribute('data-findings-tone')),
+    ['failed', 'passed', 'inapplicable', 'pending']);
+  const matrix = root.querySelector('details[data-report-matrix]');
+  assert.equal(matrix.getAttribute('open'), null);
+  assert.equal(matrix.querySelector('tbody').querySelectorAll('tr').length, 146);
+  assert.equal(root.querySelector('details[data-report-annex]').getAttribute('open'), null);
   const html = renderHtmlReport(model, { reportView: view });
-  assert.equal((html.match(/<meter /g) ?? []).length, 4);
+  assert.equal((html.match(/class="bar-segment /gu) ?? []).length, counts.length);
+  assert.doesNotMatch(html, /style="/u);
 });
 
-test('native print reveals every collapsed detail and restores filters without accumulating listeners', async () => {
+test('a impressão da tela não abre tudo: o relatório não instala ouvintes de impressão e marca o secundário como só de tela', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const document = new Document();
@@ -289,151 +289,101 @@ test('native print reveals every collapsed detail and restores filters without a
     addEventListener(type, listener) { const set = listeners.get(type) ?? new Set(); set.add(listener); listeners.set(type, set); },
     removeEventListener(type, listener) { listeners.get(type)?.delete(listener); },
   };
-  renderReportView({ view, document, onExport() {} });
   const root = renderReportView({ view, document, onExport() {} });
-  assert.equal(listeners.get('beforeprint')?.size, 1);
-  assert.equal(listeners.get('afterprint')?.size, 1);
-  root.querySelector('[data-report-metric="failed"]').click();
-  const hiddenBefore = root.querySelectorAll('[data-report-issue]').map(card => card.hidden);
-  for (const listener of listeners.get('beforeprint')) listener();
-  assert.ok(root.querySelectorAll('details').every(detail => detail.getAttribute('open') === ''));
-  assert.ok(root.querySelectorAll('[data-report-issue]').every(card => !card.hidden));
-  for (const listener of listeners.get('afterprint')) listener();
-  assert.equal(root.querySelector('[data-report-matrix]').getAttribute('open'), null);
-  assert.equal(root.querySelector('[data-report-annex]').getAttribute('open'), null);
-  assert.deepEqual(root.querySelectorAll('[data-report-issue]').map(card => card.hidden), hiddenBefore);
+  assert.equal(listeners.size, 0);
+  for (const detail of root.querySelectorAll('details').filter(node => node.getAttribute('data-review-controls-target') === null)) {
+    assert.equal(detail.getAttribute('data-screen-only'), '', 'só o secundário fica recolhido, e ele não vai para a impressão');
+  }
 });
 
-test('summary print is explicit, restores presentation on error and never triggers export or deletion', async () => {
+test('a tela não tem mais “Imprimir resumo” nem mostra identificadores internos; montar a tela não exporta nada', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 3, modelHash: model.integrity.canonicalModelHash });
-  const beforeModel = JSON.stringify(model);
-  const document = new Document();
-  const listeners = new Map();
-  let root;
-  document.title = 'Relatório completo';
-  let prints = 0;
-  const printedStates = [];
   let exports = 0;
-  document.defaultView = {
-    addEventListener(type, listener) { listeners.set(type, listener); },
-    removeEventListener(type) { listeners.delete(type); },
-    print() {
-      prints++;
-      printedStates.push({ layout: root.getAttribute('data-print-layout'), title: document.title,
-        open: root.querySelector('[data-report-matrix]').getAttribute('open'),
-        rows: root.querySelector('[data-report-matrix]').querySelector('tbody').querySelectorAll('tr').length });
-      throw new Error('PRIVATE_NATIVE_ERROR');
-    },
-  };
-  root = renderReportView({ view, document, onExport() { exports++; } });
-  root.querySelector('[data-report-metric="failed"]').click();
-  const hidden = root.querySelectorAll('[data-report-issue]').map(node => node.hidden);
-  const button = root.querySelector('[data-report-print-summary]');
-  assert.ok(button, 'native summary print is reachable beside the full export');
-  assert.match(root.textContent, new RegExp(model.auditId, 'u'));
-  assert.match(root.textContent, /Revisão do modelo: 3/u);
-  assert.match(root.textContent, /não substitui o relatório completo/u);
-  button.click();
-  button.click();
-  assert.equal(prints, 2);
-  assert.deepEqual(printedStates, Array(2).fill({ layout: 'summary', title: 'Resumo executivo — Audita Acessibilidade', open: '', rows: 146 }));
-  assert.equal(document.title, 'Relatório completo');
+  const root = renderReportView({ view, document: new Document(), onExport() { exports++; } });
+  assert.equal(root.querySelector('[data-report-print-summary]'), null, 'o PDF baixado substitui a impressão do resumo');
+  assert.equal(root.textContent.includes(model.auditId), false);
+  assert.equal(root.textContent.includes(view.modelHash), false);
+  assert.doesNotMatch(root.textContent, /Revisão do modelo|Integridade:/u);
   assert.equal(exports, 0);
-  assert.equal(root.getAttribute('data-print-layout'), null);
-  assert.equal(root.querySelector('[data-report-matrix]').getAttribute('open'), null);
-  assert.deepEqual(root.querySelectorAll('[data-report-issue]').map(node => node.hidden), hidden);
-  assert.doesNotMatch(root.textContent, /PRIVATE_NATIVE_ERROR/u);
-  assert.match(root.querySelector('[data-report-print-status]').textContent, /Não foi possível/u);
-  assert.equal(JSON.stringify(model), beforeModel);
-  listeners.get('beforeprint')();
-  assert.equal(root.getAttribute('data-print-layout'), null, 'ordinary printing remains full');
-  listeners.get('afterprint')();
 });
 
-test('reused report captures have one marked preview and an annex link instead of another image', async () => {
+test('cada PNG entra uma vez no HTML entregue e cada exemplo é desenhado uma vez, com o contorno do resultado', async () => {
   const { model, summary } = await fixture({ mutateDraft: withElementFrame });
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
-  const html = renderHtmlReport(model, { reportView: view });
-  const previewFigures = [...html.matchAll(/<figure[^>]+data-report-preview-evidence="([^"]+)"[\s\S]*?<\/figure>/g)];
-  const previews = previewFigures.map(match => match[1]);
-  assert.ok(previews.length > 0);
-  const presentationKeys = previewFigures.map(match => `${match[1]}:${match[0].match(/data-evidence-treatment="([^"]+)"/)?.[1] ?? 'neutral'}`);
-  assert.equal(new Set(presentationKeys).size, presentationKeys.length, 'one copy per capture and necessary marking; distinct outcomes retain their own colors');
-  for (const id of previews) {
-    const record = html.slice(html.indexOf(`data-report-evidence="${id}"`)).split('</article>')[0];
-    assert.doesNotMatch(record, /<img\b|<svg\b/);
-    assert.match(record, /Consultar captura/);
+  for (const forPrint of [false, true]) {
+    const html = renderHtmlReport(model, { reportView: view, forPrint });
+    for (const evidence of view.technicalEvidence.filter(value => value.dataUrl)) {
+      assert.ok((html.split(evidence.dataUrl).length - 1) <= 1, `${evidence.evidenceId} entra no máximo uma vez`);
+    }
+    assert.match(html, /data-evidence-highlight="failed"/u);
+    const card = html.slice(html.indexOf('data-report-item-card="5.1.1"')).split('</article>')[0];
+    assert.equal((card.match(/data-report-example=/gu) ?? []).length, 1);
+    assert.match(card, /<use href="#report-image-\d+"/u);
   }
-  assert.match(html, /data-evidence-highlight="failed"/);
 });
 
-test('metric cards filter results and clear without changing the exported records', async () => {
+test('os quatro indicadores mostram as contagens com ícone e rótulo, sem virar filtro', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const all = root.querySelectorAll('[data-report-issue]');
-  const metric = root.querySelector('[data-report-metric="failed"]');
-  assert.equal(metric.tagName, 'BUTTON');
-  metric.click();
-  assert.equal(metric.getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(all.filter(issue => !issue.hidden).map(issue => issue.getAttribute('data-result')), view.issues.failed.map(() => 'failed'));
-  root.querySelector('[data-report-clear-filters]').click();
-  assert.equal(all.filter(issue => !issue.hidden).length, all.length);
-  assert.equal(metric.getAttribute('aria-pressed'), 'false');
-  assert.equal((renderHtmlReport(model, { reportView: view }).match(/data-report-issue /gu) ?? []).length, all.length);
+  const metrics = root.querySelectorAll('[data-report-metric]');
+  assert.deepEqual(metrics.map(metric => metric.tagName), ['DIV', 'DIV', 'DIV', 'DIV']);
+  assert.deepEqual(metrics.map(metric => [metric.getAttribute('data-report-metric'), metric.querySelector('strong').textContent]), [
+    ['failed', String(view.executive.counts.errors.checkKeys)],
+    ['alerts', String(view.executive.counts.alerts.checkKeys)],
+    ['humanReview', String(view.executive.counts.humanReview.checkKeys)],
+    ['passed', String(view.executive.counts.positive.checkKeys)],
+  ]);
+  // O estado nunca depende só da cor: cada indicador tem forma (ícone) e rótulo em texto.
+  assert.deepEqual(metrics.map(metric => metric.querySelector('[aria-hidden="true"]').textContent), ['✕', '!', '?', '✓']);
+  assert.equal(root.querySelector('[data-report-filter]'), null);
+  assert.equal((renderHtmlReport(model, { reportView: view }).match(/data-report-item-card=/gu) ?? []).length,
+    root.querySelectorAll('[data-report-item-card]').length);
 });
 
-test('report starts with collapsed issue details and keeps guidance and evidence inside', async () => {
+test('cada cartão mostra direto o que foi encontrado, quem é afetado e como corrigir, sem recolher o essencial', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  for (const issue of root.querySelectorAll('[data-report-issue]')) {
-    const details = issue.querySelector('[data-report-issue-details]');
-    assert.ok(details, 'each check has an expandable explanation');
-    assert.equal(details.getAttribute('open'), null);
-    assert.ok(details.querySelector('[data-report-technical]'));
-    assert.match(details.textContent, /Exemplo hipotético/);
-  }
-  assert.match(root.querySelector('[data-report-coverage]').textContent, /motor próprio.*passed.*failed.*inapplicable.*inventário/su);
-  const html = renderHtmlReport(model, { reportView: view });
-  assert.match(html, /<details data-report-issue-details><summary>/u);
-  assert.match(html, /Exemplo hipotético/u);
+  const card = root.querySelector('[data-report-item-card="5.1.1"]');
+  assert.equal(card.tagName, 'ARTICLE');
+  assert.equal(card.querySelectorAll('details').length, 0);
+  assert.deepEqual(card.querySelector('dl').querySelectorAll('dt').map(node => node.textContent),
+    ['O que foi encontrado', 'Quem é afetado', 'Como corrigir']);
+  assert.match(card.textContent, /Pessoas que usam apenas teclado/u);
+  assert.match(root.querySelector('[data-report-coverage]').textContent, /Cobertura automática: .* testes do motor próprio/u);
+  const html = renderHtmlReport(model, { reportView: view, forPrint: true });
+  assert.match(html, /<dt>O que foi encontrado<\/dt>/u);
 });
 
-test('ABNT expanders give each check and item a card without duplicating occurrences', async () => {
+test('um cartão por item da norma: verificações do mesmo item se juntam e nenhuma ocorrência é contada duas vezes', async () => {
   const { model, summary } = await fixture();
   const view = structuredClone(buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash }));
-  const issues = Object.values(view.issues).flat();
-  issues[0].abntItemIds = ['5.2.1', '5.2.2'];
-  issues[1].abntItemIds = ['5.2.1'];
-  for (const occurrence of issues[0].occurrences) occurrence.itemId = '5.2.1';
-  for (const occurrence of issues[1].occurrences) occurrence.itemId = '5.2.1';
-  const additional = { ...issues[0].occurrences[0], occurrenceId: 'occ-second-item', itemId: '5.2.2' };
-  issues[0].occurrences.push(additional); issues[0].occurrenceIds.push(additional.occurrenceId);
-  Object.freeze(view);
+  const base = view.issues.failed[0];
+  const second = structuredClone(base);
+  second.checkKey = `${base.checkKey}-segunda`;
+  second.abntItemIds = ['5.1.1', '5.2.1'];
+  second.occurrences = [
+    { ...base.occurrences[0] },
+    { ...base.occurrences[0], occurrenceId: 'occ-second-item', itemId: '5.2.1' },
+  ];
+  second.occurrenceIds = second.occurrences.map(value => value.occurrenceId);
+  view.issues.failed.push(second);
+  deepFreeze(view);
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const items = root.querySelectorAll('[data-report-item-group]');
-  assert.ok(items.length > 0);
-  assert.equal(new Set(items.map(item => item.getAttribute('data-report-item-group'))).size, items.length);
-  const imageGroup = root.querySelector('[data-report-item-group="5.2.1"]');
-  assert.equal(imageGroup.tagName, 'DETAILS');
-  assert.equal(imageGroup.getAttribute('open'), null);
-  assert.ok(imageGroup.querySelectorAll('[data-report-issue]').length >= 2);
-  assert.ok(root.querySelector('[data-report-item-group="5.2.2"]').querySelector('[data-report-issue]'));
-  assert.equal(root.querySelectorAll('[data-report-issue]').length, issues.length + 1);
-  const occurrenceIds = root.querySelectorAll('[data-report-occurrence-technical]').map(node => node.getAttribute('data-report-occurrence-technical'));
-  assert.equal(new Set(occurrenceIds).size, occurrenceIds.length);
-  const anchors = root.querySelectorAll('[data-report-issue]').map(node => node.getAttribute('id'));
+  const cards = root.querySelectorAll('[data-report-item-card]');
+  assert.equal(new Set(cards.map(card => `${card.getAttribute('data-report-item-card')}|${card.getAttribute('data-result')}`)).size, cards.length);
+  const focus = root.querySelector('[data-report-item-card="5.1.1"]');
+  assert.match(focus.textContent, /1 elemento/u, 'a mesma ocorrência em duas verificações conta uma vez');
+  assert.ok(root.querySelector('[data-report-item-card="5.2.1"]'));
+  const anchors = cards.filter(card => card.getAttribute('id')).map(card => card.getAttribute('id'));
   assert.equal(new Set(anchors).size, anchors.length);
-  root.querySelector('[data-report-metric="failed"]').click();
-  assert.equal(imageGroup.hidden, false);
   const html = renderHtmlReport(model, { reportView: view });
-  assert.equal((html.match(/data-report-item-group="5\.2\.1"/gu) ?? []).length, 1);
-  assert.equal((html.match(/data-report-issue /gu) ?? []).length, issues.length + 1);
+  assert.equal((html.match(/data-report-item-card="5\.1\.1"/gu) ?? []).length, 1);
 });
 
-test('a shared check filters and explains the outcome of each item independently', async () => {
+test('a shared check explains the outcome of each item independently', async () => {
   const { model, summary } = await fixture();
   const view = structuredClone(buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash }));
   const issue = view.issues.failed[0];
@@ -442,42 +392,29 @@ test('a shared check filters and explains the outcome of each item independently
   issue.abntItemIds = ['5.1.1', '5.2.1']; issue.occurrences = [first, second];
   issue.occurrenceIds = [first.occurrenceId, second.occurrenceId];
   view.issues = { failed: [issue], alerts: [], humanReview: [], passed: [] };
-  Object.freeze(view);
+  deepFreeze(view);
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const pending = root.querySelector('[data-report-item-group="5.2.1"]');
-  assert.match(pending.textContent, /Requer revisão humana/);
-  assert.doesNotMatch(pending.textContent, /Não conformidades/);
-  assert.match(pending.textContent, /leitor de tela/);
-  assert.match(pending.textContent, /não confirma atendimento nem falha/);
-  assert.match(pending.textContent, /Imagem aguardando classificação/);
-  assert.doesNotMatch(pending.textContent, /Foco não visível/);
-  root.querySelector('[data-report-metric="failed"]').click();
-  assert.equal(pending.hidden, true);
-  root.querySelector('[data-report-metric="humanReview"]').click();
-  assert.equal(pending.hidden, false);
-  assert.equal(root.querySelector('[data-report-item-group="5.1.1"]').hidden, true);
-  assert.match(root.querySelector('[role="status"]').textContent, /^1 verificação visíveis/);
-  root.querySelector('[data-report-filter="classification"][data-filter-value="failed"]').click();
-  assert.equal(pending.hidden, true);
-  root.querySelector('[data-report-filter="classification"][data-filter-value="manual-review"]').click();
-  assert.equal(pending.hidden, false);
-  assert.equal(root.querySelectorAll('[data-report-issue]').length, 2);
-  assert.equal(pending.querySelectorAll('[data-report-occurrence-technical]').length, 1);
+  const pending = root.querySelector('[data-report-item-card="5.2.1"]');
+  assert.equal(pending.getAttribute('data-result'), 'humanReview');
+  assert.match(pending.textContent, /A confirmar/u);
+  assert.match(pending.textContent, /Pergunta a responder: .*Texto alternativo/u);
+  assert.match(pending.textContent, /Imagem aguardando classificação/u);
+  assert.doesNotMatch(pending.textContent, /Foco não visível|Não conformidade/u);
+  const failed = root.querySelector('[data-report-item-card="5.1.1"]');
+  assert.equal(failed.getAttribute('data-result'), 'failed');
+  assert.doesNotMatch(failed.textContent, /Imagem aguardando classificação/u);
   const html = renderHtmlReport(model, { reportView: view });
-  const pendingHtml = html.slice(html.indexOf('data-report-item-group="5.2.1"')).split('</details>')[0];
-  assert.match(pendingHtml, /Requer revisão humana/);
-  assert.match(pendingHtml, /não confirma atendimento nem falha/);
-  assert.doesNotMatch(pendingHtml, /Não conformidades|Foco não visível/);
+  const pendingHtml = html.slice(html.indexOf('data-report-item-card="5.2.1"')).split('</article>')[0];
+  assert.match(pendingHtml, /Imagem aguardando classificação/u);
+  assert.doesNotMatch(pendingHtml, /Não conformidade|Foco não visível/u);
 });
 
-test('normal classification filters match the result classification of real report cards', async () => {
+test('o relatório enxuto não tem painel de filtros: todos os cartões ficam visíveis, na ordem da norma', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  root.querySelector('[data-report-filter="classification"][data-filter-value="failed"]').click();
-  const visible = root.querySelectorAll('[data-report-issue]').filter(card => !card.hidden);
-  assert.ok(visible.length > 0);
-  assert.ok(visible.every(card => card.getAttribute('data-classification') === 'failed'));
+  assert.equal(root.querySelectorAll('[data-report-filter]').length, 0);
+  assert.equal(root.querySelectorAll('[data-report-item-card]').some(card => card.hidden), false);
 });
 
 test('passed and failed items of a shared check own their highlight controls in either order', async () => {
@@ -491,36 +428,30 @@ test('passed and failed items of a shared check own their highlight controls in 
     issue.occurrenceIds = [passed.occurrenceId, failure.occurrenceId];
     view.issues = { failed: [issue], alerts: [], humanReview: [], passed: [] };
     const root = renderReportView({ view, document: new Document(), onExport() {}, onHighlightIntent() {} });
-    const failedGroup = root.querySelector('[data-report-item-group="5.2.1"]');
-    const passedGroup = root.querySelector('[data-report-item-group="5.1.1"]');
-    assert.ok(failedGroup.querySelector('[data-report-highlight-control="occ-failure-second"]'));
-    assert.equal(passedGroup.querySelectorAll('[data-report-highlight-control]').length, 0);
-    assert.equal(failedGroup.querySelector('[data-report-issue]').getAttribute('data-result'), 'failed');
-    assert.equal(passedGroup.querySelector('[data-report-issue]').getAttribute('data-result'), 'passed');
-    assert.match(passedGroup.querySelector('[data-report-technical]').textContent, /Resultado original: Atendido no escopo observado/);
-    assert.deepEqual(failedGroup.querySelectorAll('[data-report-occurrence-technical]').map(node => node.getAttribute('data-report-occurrence-technical')), ['occ-failure-second']);
-    assert.deepEqual(passedGroup.querySelectorAll('[data-report-occurrence-technical]').map(node => node.getAttribute('data-report-occurrence-technical')), ['occ-passed-first']);
+    const failedCard = root.querySelector('[data-report-item-card="5.2.1"]');
+    const passedLine = root.querySelector('[data-report-item-card="5.1.1"]');
+    assert.ok(failedCard.querySelector('[data-report-highlight-control="occ-failure-second"]'));
+    assert.equal(failedCard.getAttribute('data-result'), 'failed');
+    assert.equal(passedLine.getAttribute('data-result'), 'passed');
+    assert.equal(passedLine.tagName, 'LI', 'resultado positivo é uma linha, sem cartão');
+    assert.equal(passedLine.querySelectorAll('[data-report-highlight-control]').length, 0);
+    assert.equal(root.querySelectorAll('[data-report-highlight-control="occ-passed-first"]').length, 0);
   }
 });
 
-test('item references distinguish confirmed failure from pending checks without repeating legal paragraphs', async () => {
+test('o item com falha de requisito traz UM texto para citação; prioridades apontam para o cartão', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
   const failedItem = view.issues.failed[0].abntItemIds[0];
-  const pendingItem = view.checklist[0].abntItemIds[0];
-  assert.equal(root.querySelector(`[data-report-item-group="${failedItem}"]`).querySelectorAll('[data-report-item-reference]').length, 1);
-  assert.equal(root.querySelector(`[data-report-item-group="${failedItem}"]`).querySelector('[data-report-item-reference]').textContent, `Inconformidade ao item ${failedItem} da ABNT NBR 17225:2025`);
-  assert.ok(root.querySelector('[data-report-checklist]').textContent.includes(`Verificar o item ${pendingItem} da ABNT NBR 17225:2025`));
-  const html = renderHtmlReport(model, { reportView: view });
-  assert.equal((html.match(new RegExp(`Inconformidade ao item ${failedItem.replaceAll('.', '\\.')} da ABNT NBR 17225:2025`, 'gu')) ?? []).length, 1);
-  assert.match(html, new RegExp(`Verificar o item ${pendingItem.replaceAll('.', '\\.')} da ABNT NBR 17225:2025`, 'u'));
-  const inconclusive = structuredClone(view);
-  for (const issue of inconclusive.checklist) {
-    for (const occurrence of issue.occurrences) occurrence.decision = { answer: 'não foi possível determinar' };
-  }
-  const reviewedRoot = renderReportView({ view: inconclusive, document: new Document(), onExport() {} });
-  assert.match(reviewedRoot.querySelector('[data-report-checklist]').textContent, /Verificar o item/);
+  const card = root.querySelector(`[data-report-item-card="${failedItem}"]`);
+  assert.equal(card.querySelectorAll('[data-findings-citation]').length, 1);
+  assert.match(card.querySelector('[data-findings-citation]').textContent, new RegExp(`item ${failedItem.replaceAll('.', '\\.')} .*da ABNT NBR 17225:2025`, 'u'));
+  const priority = root.querySelector(`[data-report-priority="${failedItem}"]`);
+  assert.equal(priority.querySelector('a').getAttribute('href'), `#${card.getAttribute('id')}`);
+  const html = renderHtmlReport(model, { reportView: view, forPrint: true });
+  assert.equal((html.match(/data-findings-citation=""/gu) ?? []).length, 1);
+  assert.doesNotMatch(html, /Base consumerista padronizada/u);
 });
 
 class Element {
@@ -643,69 +574,47 @@ async function readerMapFixture(status = 'complete', preview = 'Salvar & continu
   } });
 }
 
-test('evidence cards display page provenance and distinguish media URL and uncaptured individual time', async () => {
+test('a ficha da galeria mostra elemento, seletor curto e data, sem URL de mídia nem IDs internos', async () => {
   const { model, summary } = await fixture({ mutateDraft(draft) {
     draft.evidence.find(item => item.evidenceId === 'ev-control').mediaUrl = 'https://media.test/a&b';
   } });
   const before = JSON.stringify(model);
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const page = model.pages.find(page => page.pageId === 'page-1');
-  for (const selector of ['[data-report-evidence="ev-control"]', '[data-report-occurrence-evidence="ev-control"]']) {
-    const card = root.querySelector(selector);
-    assert.ok(card.textContent.includes(`URL da página observada: ${page.finalUrl}`));
-    assert.ok(card.textContent.includes(`Período observado da página: ${page.timestamps.startedAt} – ${page.timestamps.endedAt}`));
-    assert.ok(card.textContent.includes('Instante individual da captura: não registrado'));
-    assert.ok(card.textContent.includes('URL da mídia: https://media.test/a&b'));
-  }
+  const card = root.querySelector('[data-report-evidence="ev-control"]');
+  assert.deepEqual(card.querySelector('dl').querySelectorAll('dt').map(node => node.textContent),
+    ['Elemento', 'Seletor', 'Data e hora da captura']);
+  assert.match(card.querySelector('h4').textContent, /^Captura \d+ — /u);
+  assert.doesNotMatch(card.textContent, /media\.test|ev-control|URL da mídia|SHA|hash/iu);
   const html = renderHtmlReport(model, { reportView: view });
-  for (const marker of ['data-report-evidence="ev-control"', 'data-report-occurrence-evidence="ev-control"']) {
-    const section = html.slice(html.indexOf(marker)).split(/<\/(?:article|section)>/u)[0];
-    assert.ok(section.includes(`URL da página observada:</strong> ${page.finalUrl}`));
-    assert.ok(section.includes(`Período observado da página:</strong> ${page.timestamps.startedAt} – ${page.timestamps.endedAt}`));
-    assert.ok(section.includes('Instante individual da captura:</strong> não registrado'));
-    assert.ok(section.includes('URL da mídia:</strong> https://media.test/a&amp;b'));
-    assert.equal(section.includes('https://media.test/a&b'), false);
-  }
+  assert.doesNotMatch(html, /media\.test/u);
   assert.equal(JSON.stringify(model), before);
 });
 
-test('the interactive reader map displays the derived PNG, numbered full announcement and source provenance', async () => {
+test('the interactive reader map displays the derived PNG, the counts and the full list only on screen', async () => {
   const { model, summary } = await readerMapFixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const before = JSON.stringify(model);
   const root = renderReportView({ view, document: new Document(), onExport() {} });
   const card = root.querySelector('[data-announcement-map-page="page-1"]');
   assert.ok(card, 'the reader map must render as a page-level visual, not just an artifact ID');
-  // A seção é que dá nome ao mapa (`h2`, o mesmo nome do índice e da página de conferência por Tab):
-  // o mapa abre direto na explicação leiga, sem repetir o título num `h3` logo abaixo.
-  const mapSection = card.parentNode;
-  const intro = mapSection.children[1];
-  assert.equal(intro.tagName, 'P');
-  assert.match(intro.textContent, /^Cada caixa marca um elemento da página/u);
+  assert.equal(card.querySelector('h3').textContent, 'Mapa de leitura — Página 1');
   assert.equal(card.getAttribute('data-map-status'), 'complete');
   assert.equal(card.getAttribute('data-map-format'), 'reading-codes');
   const image = card.querySelector('img[data-map-segment-image]');
   assert.equal(image?.getAttribute('src'), TEST_PNG);
-  // O trecho do mapa de leitura é só imagem: a legenda vive na coluna ao lado, com o código do elemento.
   assert.match(image?.getAttribute('alt') ?? '', /Segmento 1 de 1: códigos L1/u);
-  // A imagem e a lista de códigos ficam no mesmo contêiner: a coluna da direita acompanha o trecho.
-  assert.equal(image?.parentNode.getAttribute('class'), 'reader-map-image');
-  assert.equal(image?.parentNode.parentNode.getAttribute('class'), 'reader-map-columns');
-  const entry = card.querySelector('li[data-map-marker="1"]');
-  assert.equal(entry?.parentNode.getAttribute('class'), 'reader-map-segment-legend');
-  assert.equal(entry?.getAttribute('value'), '1');
-  assert.equal(entry.querySelector('.reader-map-code')?.textContent.trim(), 'L1');
-  assert.ok(entry.textContent.includes('Salvar & continuar <agora>, botão'));
-  const provenance = card.querySelector('details[data-map-provenance]');
-  assert.ok(provenance.textContent.includes(view.readerMaps[0].hash));
-  assert.ok(provenance.textContent.includes(view.readerMaps[0].derivation.sourceHash));
-  assert.match(card.textContent, /1 de 1 elementos elegíveis/u);
+  assert.match(card.textContent, /1 elemento marcado/u);
+  const full = card.querySelector('details[data-screen-only]');
+  assert.equal(full.getAttribute('open'), null);
+  const entry = full.querySelector('li[data-map-marker="1"]');
+  assert.ok(entry.textContent.includes('L1 Salvar & continuar <agora>, botão'));
+  assert.doesNotMatch(card.textContent, /Hash|SHA/iu);
   assert.equal(card.querySelectorAll('script').length, 0);
   assert.equal(JSON.stringify(model), before, 'presenting the map must not change original evidence or normative identity');
 });
 
-test('mapa guardado antes dos códigos de leitura abre com a apresentação com que foi gerado', async () => {
+test('mapa guardado antes dos códigos de leitura continua mostrando as imagens com que foi gerado', async () => {
   const legacyMap = await createLegacyAnnotationMapFixture();
   const { model, summary } = await fixture({ mutateDraft(draft) {
     draft.evidence[0] = createPristineMapSource();
@@ -718,44 +627,28 @@ test('mapa guardado antes dos códigos de leitura abre com a apresentação com 
   assert.equal(card?.getAttribute('data-map-format'), 'numbered-preview');
   // Legenda raster guardada: o trecho de imagem e a continuação seguem desenhando os dois PNGs.
   assert.equal(card.querySelectorAll('img[data-map-segment-image]').length, 2);
-  // O desenho guardado continua abrindo como foi gerado (números dentro da imagem, legenda raster); o
-  // que acompanha o mapa atual é só o nome da seção, porque para quem lê é a mesma seção.
-  assert.match(root.textContent, /Mapa guardado de uma revisão anterior/u);
-  // O DOM do teste é um esboço sem seletor de classe: a ausência da apresentação nova se prova pelo
-  // HTML entregue, abaixo, onde `reader-map-*` existe como texto.
-  assert.doesNotMatch(root.textContent, /Códigos e textos deste mapa/u);
   assert.ok(card.querySelector('li[data-map-marker="1"]'));
   const html = renderHtmlReport(model, { reportView: view });
-  const markup = html.slice(html.indexOf('data-announcement-map-page="page-1"'));
-  assert.match(markup.slice(0, markup.indexOf('</article>')), /Legenda completa dos anúncios estimados/u);
-  assert.doesNotMatch(markup.slice(0, markup.indexOf('</article>')), /reader-map-code|reader-map-columns/u);
   assert.match(html, /continuação da legenda/iu);
 });
 
-test('the exported ReportView includes map pixels and escaped untruncated legend for HTML and PDF', async () => {
+test('the exported ReportView includes map pixels in HTML and PDF and the escaped full legend only in the HTML', async () => {
   const preview = `Salvar & continuar <agora>, botão ${'descrição completa '.repeat(100)}`.trim();
   const { model, summary } = await readerMapFixture('partial', preview);
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const html = renderHtmlReport(model, { reportView: view });
+  assert.match(html, /<h2 id="report-heading-5">Mapas de leitura e de teclado<\/h2>/u);
   assert.match(html, /data-announcement-map-page="page-1"/u);
   assert.match(html, /data-map-status="partial"/u);
-  assert.match(html, /data-map-format="reading-codes"/u);
-  // O HTML entregue (e o PDF gerado dele) abre o mapa com o título da seção e a explicação leiga — o
-  // título aparece uma vez só, no `h2` da seção (antes dele havia um `h3` com o mesmo texto).
-  assert.match(html, /<h2 id="report-heading-5">Mapa de leitura da página<\/h2><p>Cada caixa marca um elemento da página/u);
-  assert.doesNotMatch(html, /<h3>Mapa de leitura da página<\/h3>/u);
   assert.match(html, /data-map-segment-image/u);
-  assert.match(html, /data-map-marker="1"/u);
-  // A legenda fica na coluna da direita, junto do trecho: código na imagem, texto ao lado.
-  assert.match(html, /class="reader-map-columns"[\s\S]*class="reader-map-image"[\s\S]*class="reader-map-segment-legend"[\s\S]*reader-map-code">L1 </u);
   assert.match(html, /<figcaption>Segmento 1 de 1: códigos L1\.<\/figcaption>/u);
   assert.ok(html.includes(TEST_PNG));
   assert.ok(html.includes(preview.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')));
-  assert.ok(html.includes(view.readerMaps[0].hash));
-  assert.ok(html.includes(view.readerMaps[0].derivation.sourceHash));
-  assert.match(html, /cobertura parcial/u);
-  assert.match(html, /1 contextos de frame/u);
+  assert.equal(html.includes(view.readerMaps[0].hash), false);
   assert.doesNotMatch(html, /<agora>/u);
+  const print = renderHtmlReport(model, { reportView: view, forPrint: true });
+  assert.ok(print.includes(TEST_PNG));
+  assert.doesNotMatch(print, /data-map-marker=/u, 'a lista completa do mapa fica fora do PDF');
 });
 
 test('the interactive and exported map legends expose bidi controls without changing the source evidence', async () => {
@@ -790,7 +683,7 @@ async function keyboardMapFixture(status = 'complete') {
   } });
 }
 
-test('the keyboard map section shows the numbered Tab stops with the legend promised to lay reviewers', async () => {
+test('the keyboard map section shows the image, the counts and the problems, with the full Tab list on screen only', async () => {
   const { model, summary } = await keyboardMapFixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const before = JSON.stringify(model);
@@ -798,20 +691,19 @@ test('the keyboard map section shows the numbered Tab stops with the legend prom
   const card = root.querySelector('[data-keyboard-map-page="page-1"]');
   assert.ok(card, 'the keyboard map must render as a page visual, not just an artifact ID');
   assert.equal(card.getAttribute('data-map-status'), 'complete');
-  assert.ok(root.textContent.includes('Cada caixa azul numerada é um lugar onde a tecla Tab para, na ordem dos números. Caixas laranja tracejadas: itens que parecem clicáveis, mas o Tab não chega até eles.'));
   assert.ok(card.textContent.includes('1 lugar onde o Tab para; 0 itens que parecem clicáveis e o Tab não alcança.'));
   const image = card.querySelector('img[data-map-segment-image]');
   assert.equal(image?.getAttribute('src'), TEST_PNG);
   assert.match(image?.getAttribute('alt') ?? '', /Trecho 1 de 1/u);
+  assert.match(card.querySelector('[data-map-problems="keyboard"]').textContent, /Nenhum encontrado/u);
   const stop = card.querySelector('li[data-keyboard-map-stop="1"]');
   assert.equal(stop?.getAttribute('value'), '1');
   assert.ok(stop.textContent.includes('Consultar, botão — botão'));
-  assert.match(stop.textContent, /Trecho 1 da imagem/u);
-  assert.ok(card.querySelector('[data-keyboard-map-provenance]').textContent.includes(view.keyboardMaps[0].hash));
+  assert.doesNotMatch(card.textContent, /Hash|SHA/iu);
   assert.equal(JSON.stringify(model), before, 'presenting the keyboard map must not change original evidence');
 });
 
-test('the exported report carries the keyboard map legend, pixels and counts in both render paths', async () => {
+test('the exported report carries the keyboard map pixels and counts in both render paths', async () => {
   const { model, summary } = await keyboardMapFixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const html = renderHtmlReport(model, { reportView: view });
@@ -819,8 +711,10 @@ test('the exported report carries the keyboard map legend, pixels and counts in 
     assert.ok(html.includes(marker), `the delivered report must keep ${marker}`);
   }
   assert.ok(html.includes(TEST_PNG));
-  assert.ok(html.includes(view.keyboardMaps[0].derivation.sourceHash));
-  assert.equal((html.match(/Cada caixa azul numerada é um lugar onde a tecla Tab para/gu) ?? []).length, 1);
+  assert.equal(html.includes(view.keyboardMaps[0].derivation.sourceHash), false);
+  const print = renderHtmlReport(model, { reportView: view, forPrint: true });
+  assert.ok(print.includes(TEST_PNG));
+  assert.ok(print.includes('1 lugar onde o Tab para; 0 itens que parecem clicáveis e o Tab não alcança.'));
 
   // A rota estática (sem ReportView) preserva a mesma âncora e a mesma legenda.
   const legacy = renderHtmlReport(model);
@@ -880,8 +774,7 @@ test('the review marks appear on screen and in the delivered and printed report 
   const root = renderReportView({ view, document: new Document(), onExport() {} });
   const block = root.querySelector('[data-review-marks]');
   assert.ok(block, 'o apontamento do mapa precisa aparecer na tela do relatório');
-  assert.ok(root.textContent.includes('Apontamento no mapa do teclado'));
-  assert.ok(root.textContent.includes('Itens apontados: Consumidor. Áreas marcadas no mapa do teclado: 1.'));
+  assert.ok(root.textContent.includes('Apontamento no mapa do teclado: Itens apontados: Consumidor. Áreas marcadas no mapa do teclado: 1.'));
   assert.ok(block.textContent.includes('Área 1 marcada na revisão guiada'));
   const svg = block.querySelector('svg[data-marks-crop="1"]');
   assert.equal(svg?.getAttribute('class'), 'marks-crop');
@@ -897,7 +790,7 @@ test('the review marks appear on screen and in the delivered and printed report 
   for (const html of [renderHtmlReport(model, { reportView: view }), renderHtmlReport(model, { reportView: view, forPrint: true })]) {
     assert.match(html, /Itens apontados: Consumidor\. Áreas marcadas no mapa do teclado: 1\./u);
     assert.match(html, /<svg class="marks-crop"[^>]*data-marks-crop="1"[^>]*><image[^>]+href="data:image\/png/u);
-    assert.match(html, /<rect class="marks-area-outline"[^>]*\/?>|<rect class="marks-area-outline"/u);
+    assert.match(html, /<rect class="marks-area-outline"/u);
     assert.ok(html.includes(TEST_PNG));
     assert.doesNotMatch(html, /<svg[^>]*data-marks-crop[^>]* style=/u);
   }
@@ -924,7 +817,6 @@ test('keyboard map absence and partial coverage are explicit without inventing b
   const card = root.querySelector('[data-keyboard-map-page="page-1"]');
   assert.equal(card.getAttribute('data-map-status'), 'partial');
   assert.match(card.textContent, /cobertura parcial/u);
-  assert.match(card.textContent, /frames internos não entra na lista/u);
   assert.ok(renderHtmlReport(partial.model, { reportView: view }).includes('data-map-status="partial"'));
 });
 
@@ -1018,8 +910,9 @@ test('ReportViewV1 owns exact frozen copies and the canonical four-format order'
   assert.deepEqual(Object.keys(view), [
     'version', 'auditId', 'modelRevision', 'modelHash', 'filters', 'executive', 'issues',
     'checklist', 'technicalEvidence', 'readerMaps', 'keyboardMaps', 'methodology', 'exports', 'matrix',
-    'reviewHistory', 'tabReading', 'findingsBoard',
+    'reviewHistory', 'tabReading', 'findingsBoard', 'timezone',
   ]);
+  assert.equal(view.timezone, 'America/Cuiaba');
   assert.deepEqual(Object.keys(view.filters), ['impact', 'wcag', 'result', 'classification', 'page', 'engine', 'abnt']);
   assert.deepEqual(Object.keys(view.issues), ['failed', 'alerts', 'humanReview', 'passed']);
   assert.equal(view.matrix.length, 146);
@@ -1097,7 +990,7 @@ test('human history preserves a decision omitted by the bounded panel without ch
   assert.equal(JSON.stringify(model), before);
 });
 
-test('human history displays exact decisions once with literal notes and correlated local evidence', async () => {
+test('human history displays exact decisions once with literal notes in one compact table', async () => {
   const hostile = '</details><script>alert("human-note")</script>\nhttps://example.invalid/note';
   const { model, summary } = await fixture({ mutateDraft(draft) {
     return structuredClone(applyReviewDecisions(draft, [
@@ -1114,34 +1007,27 @@ test('human history displays exact decisions once with literal notes and correla
   assert.deepEqual(view.reviewHistory.map(entry => entry.occurrenceId), ['occ-cross-page', 'occ-focus-review']);
   const root = renderReportView({ view, document: new Document(), onExport() {} });
   const history = root.querySelector('[data-review-history]');
-  assert.equal(history.getAttribute('open'), null);
+  assert.equal(history.tagName, 'TABLE', 'o que já foi respondido fica visível, numa tabela compacta');
   assert.equal(history.querySelectorAll('[data-review-record]').length, 2);
   const first = history.querySelector('[data-review-record="occ-cross-page"]');
   const second = history.querySelector('[data-review-record="occ-focus-review"]');
   // Hora local no fuso registrado pela auditoria, sem milissegundos (correção C3 da revisão leiga).
-  assert.match(first.textContent, /Bruno.*29\/08\/2026, 07:00:00 \(America\/Cuiaba, UTC−04:00\).*Conforme/su);
-  assert.match(first.textContent, /Nenhuma nota registrada/u);
+  assert.match(first.textContent, /Conforme.*Bruno, 29\/08\/2026, 07:00:00 \(America\/Cuiaba, UTC−04:00\)/su);
   assert.match(second.textContent, /Ana <img src=x>/u);
   assert.ok(second.textContent.includes(hostile));
   assert.equal(history.querySelectorAll('script').length, 0);
   assert.equal(history.querySelectorAll('img').length, 0);
-  for (const [card, evidenceIds] of [[first, ['ev-full']], [second, ['ev-full', 'ev-control']]]) {
-    const links = card.querySelectorAll('[data-report-consult-evidence]');
-    const targets = links.map(link => root.querySelector(`[id="${link.getAttribute('href').slice(1)}"]`));
-    assert.deepEqual(targets.map(target => target.getAttribute('data-report-evidence')), evidenceIds);
-    links[0].click();
-    assert.equal(root.querySelector('[data-report-annex]').getAttribute('open'), '');
+  assert.match(root.querySelector('[data-review-counts]').textContent, /Respondido: 2\./u);
+  for (const forPrint of [false, true]) {
+    const html = renderHtmlReport(model, { reportView: view, forPrint });
+    assert.equal((html.match(/data-review-record=/gu) ?? []).length, 2);
+    assert.ok(html.includes('&lt;/details&gt;&lt;script&gt;'));
+    assert.ok(!html.includes(hostile));
+    assert.ok(!html.includes('<img src=x>'));
   }
-  const html = renderHtmlReport(model, { reportView: view });
-  assert.equal((html.match(/data-review-record=/gu) ?? []).length, 2);
-  assert.ok(html.includes('&lt;/details&gt;&lt;script&gt;'));
-  assert.ok(!html.includes(hostile));
-  assert.ok(!html.includes('<img src=x>'));
-  assert.match(html, /Decisão humana/u);
-  assert.match(history.textContent, /não apagam falhas automáticas/u);
 });
 
-test('human history keeps a long note complete and print restores its closed disclosure', async () => {
+test('human history keeps a long note complete on screen and in the printed table', async () => {
   const note = 'Primeira linha\n' + 'x'.repeat(3972) + '\nFIM-DA-NOTA';
   const { model, summary } = await fixture({ mutateDraft(draft) {
     return structuredClone(applyReviewDecisions(draft, [createReviewDecision({
@@ -1150,18 +1036,12 @@ test('human history keeps a long note complete and print restores its closed dis
     })]));
   } });
   const view = buildReportView({ model, summary, modelRevision: 2, modelHash: model.integrity.canonicalModelHash });
-  const document = new Document(); const listeners = new Map();
-  document.defaultView = { addEventListener(type, fn) { listeners.set(type, fn); }, removeEventListener() {} };
-  const root = renderReportView({ view, document, onExport() {} });
+  const root = renderReportView({ view, document: new Document(), onExport() {} });
   const history = root.querySelector('[data-review-history]');
   assert.ok(history, 'a readable human history is present');
   assert.ok(history.textContent.includes(note));
-  listeners.get('beforeprint')();
-  assert.equal(history.getAttribute('open'), '');
-  listeners.get('afterprint')();
-  assert.equal(history.getAttribute('open'), null);
   const print = renderHtmlReport(model, { reportView: view, forPrint: true });
-  assert.match(print, /<details open data-review-history>/u);
+  assert.match(print, /<table class="review-table" data-review-history="">/u);
   assert.ok(print.includes(note));
 });
 
@@ -1220,100 +1100,52 @@ test('ReportViewV1 rejects foreign summary, revision/hash drift and hostile inpu
   assert.equal(reads <= 1, true);
 });
 
-test('live report puts the decision summary before compact navigation and exposes one export action', async () => {
+test('o relatório da tela segue a ordem enxuta: cabeçalho, baixar, navegação e as sete seções com os mesmos títulos do arquivo', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   let exportCalls = 0;
   const root = renderReportView({ view, document: new Document(), onExport() { exportCalls += 1; } });
-  assert.equal(root.querySelectorAll('h2').length, 8);
-  assert.deepEqual(root.querySelectorAll('h2').map(node => node.textContent), [
-    'Sumário executivo e limitações críticas',
-    'Cobertura e quatro grupos de resultado',
-    'Quadro de constatações (requisitos da ABNT NBR 17225:2025)',
-    'Revisão humana guiada e conclusões registradas',
-    'Mapa de leitura da página',
-    'Mapa do teclado',
-    'Matriz completa dos 146 itens',
-    'Metodologia, fontes, integridade, evidências técnicas e anexos',
-  ]);
-  assert.equal(root.querySelectorAll('[role="status"][aria-live="polite"]').length, 1);
-  const liveStatus = root.querySelector('[role="status"]');
-  assert.equal(liveStatus.parentNode.getAttribute('class'), 'report-filters');
-  // O nome acessível do agrupador de filtros precisa de um PAPEL que o aceite: `aria-label` em `div`
-  // genérico é atributo PROIBIDO — medido pelo axe 4.13.0 na aba do relatório do próprio produto (rodada 83). `role="group"` é o papel certo para um conjunto de filtros rotulado.
-  assert.equal(liveStatus.parentNode.getAttribute('role'), 'group');
-  assert.equal(liveStatus.parentNode.getAttribute('aria-label'), 'Filtros do relatório vivo');
-  assert.match(liveStatus.textContent, /verificações visíveis/iu);
-  const positiveMetric = root.querySelector('[data-report-metric="passed"]');
-  assert.ok(positiveMetric);
-  assert.match(positiveMetric.textContent, /1 verificação.*0 ocorrências/iu);
+  const titles = ['Resumo', 'O que corrigir primeiro', 'Constatações por item da ABNT', 'Revisão humana',
+    'Mapas de leitura e de teclado', 'Matriz ABNT NBR 17225', 'Método e limites'];
+  const sections = root.querySelectorAll('[data-report-section]');
+  assert.deepEqual(sections.map(node => node.querySelector('h2').textContent), titles);
+  const html = renderHtmlReport(model, { reportView: view });
+  const print = renderHtmlReport(model, { reportView: view, forPrint: true });
+  for (const document of [html, print]) {
+    assert.deepEqual([...document.matchAll(/<h2 id="report-heading-\d">([^<]+)<\/h2>/gu)].map(match => match[1]), titles);
+  }
+  assert.deepEqual(root.children.map(child => child.getAttribute('data-report-header') !== null ? 'header'
+    : child.getAttribute('data-report-executive-actions') !== null ? 'actions'
+      : child.getAttribute('data-report-navigation') !== null ? 'navigation'
+        : child.getAttribute('data-report-section') ?? child.tagName.toLowerCase()).slice(0, 10),
+  ['header', 'actions', 'navigation', '1', '2', '3', '4', '5', '6', '7']);
+  const header = root.querySelector('[data-report-header]');
+  assert.equal(header.querySelector('[data-report-disclaimer]').textContent,
+    'Resultado automático no escopo observado; não é certificação de conformidade.');
+  assert.deepEqual(header.querySelectorAll('dt').map(node => node.textContent),
+    ['Página avaliada', 'Data da auditoria', 'Versão da extensão que realizou a auditoria', 'Estado da auditoria']);
+  assert.equal(header.querySelectorAll('h1').length, 0, 'a página da extensão já tem o h1');
+  assert.match(html, /<h1 class="report-head__title">Relatório de acessibilidade digital<\/h1>/u);
   const navigation = root.querySelector('[data-report-navigation]');
-  assert.ok(navigation);
-  const firstSection = root.querySelector('[data-report-section="1"]');
-  const secondSection = root.querySelector('[data-report-section="2"]');
-  assert.ok(firstSection);
-  assert.ok(secondSection);
-  assert.equal(root.children.indexOf(firstSection) < root.children.indexOf(navigation), true);
-  assert.equal(root.children.indexOf(navigation) < root.children.indexOf(secondSection), true);
-  assert.deepEqual(navigation.querySelectorAll('a').map(link => link.getAttribute('href')), [
-    '#report-section-1', '#report-section-2', '#report-section-3', '#report-section-4',
-    '#report-section-5', '#report-section-6', '#report-section-7', '#report-section-8',
-  ]);
-  assert.deepEqual(navigation.querySelectorAll('a').map(link => link.textContent), [
-    'Sumário', 'Resultados', 'Quadro de constatações', 'Revisão guiada', 'Mapa de leitura',
-    'Teclado', 'Matriz ABNT', 'Metodologia e evidências',
-  ]);
-  assert.ok(firstSection.querySelector('[data-report-outcome]'));
-  assert.match(firstSection.querySelector('[data-report-outcome]').textContent, /Estado|conclu/iu);
-  const coverage = firstSection.querySelector('[data-report-coverage]');
-  assert.ok(coverage);
-  assert.match(coverage.textContent, /Cobertura automática/iu);
-  assert.match(coverage.textContent, /não é nota.*certificação/iu);
-  const metricGrid = firstSection.querySelector('[data-report-metrics]');
-  assert.ok(metricGrid);
-  assert.deepEqual(metricGrid.querySelectorAll('[data-report-metric]').map(metric => [
-    metric.getAttribute('data-report-metric'), metric.querySelector('[class="metric-value"]')?.textContent,
-  ]), [
-    ['failed', String(view.executive.counts.errors.checkKeys)],
-    ['alerts', String(view.executive.counts.alerts.checkKeys)],
-    ['humanReview', String(view.executive.counts.humanReview.checkKeys)],
-    ['passed', String(view.executive.counts.positive.checkKeys)],
-  ]);
-  const limitations = firstSection.querySelector('[data-report-limitations]');
-  assert.ok(limitations);
-  assert.equal(limitations.getAttribute('open'), null);
-  assert.deepEqual(firstSection.children.map(child => {
-    if (child.getAttribute('data-report-outcome') !== null) return 'outcome';
-    if (child.getAttribute('data-report-coverage') !== null) return 'coverage';
-    if (child.getAttribute('data-report-metrics') !== null) return 'metrics';
-    if (child.getAttribute('data-report-executive-actions') !== null) return 'actions';
-    if (child.getAttribute('data-report-limitations') !== null) return 'limitations';
-    if (child.getAttribute('data-findings-cta') !== null) return 'findings';
-    return child.tagName.toLowerCase();
-  }), ['h2', 'outcome', 'section', 'coverage', 'metrics', 'findings', 'details', 'actions', 'limitations']);
-  // A situação dos requisitos obrigatórios aparece logo depois dos totais, com atalho para o quadro.
-  assert.match(firstSection.querySelector('[data-findings-cta]').textContent, /Dos 96 requisitos da norma/u);
-  assert.equal(firstSection.querySelector('[data-findings-cta]').querySelectorAll('a')[0].getAttribute('href'), '#report-section-3');
+  assert.deepEqual(navigation.querySelectorAll('a').map(link => link.getAttribute('href')),
+    Array.from({ length: 7 }, (_value, index) => `#report-section-${index + 1}`));
+  assert.equal(root.querySelectorAll('[role="status"][aria-live="polite"]').length, 1);
+  const metricGrid = root.querySelector('[data-report-section="1"]').querySelector('[data-report-metrics]');
+  assert.equal(metricGrid.querySelectorAll('[data-report-metric]').length, 4);
+  assert.match(root.querySelector('[data-report-section="1"]').querySelector('[data-requirements-bar]').textContent, /Requisitos obrigatórios da norma \(96\)/u);
   assert.equal(root.querySelectorAll('button[data-report-export]').length, 1);
-  assert.equal(firstSection.querySelector('[data-report-executive-actions]').querySelectorAll('button[data-report-export]').length, 1);
   root.querySelector('button[data-report-export]').click();
   assert.equal(exportCalls, 1);
 });
 
 test('cláusula em linguagem simples segue o CÓDIGO do diagnóstico e chega à aba e ao relatório entregue', async () => {
-  // A derivação decide pelo código, não pela forma exata da frase: a lista pode guardar a forma
-  // codificada ou a simples e a cláusula não pode sumir por isso (fragilidade apontada na revisão).
   assert.deepEqual(projectLimitationClauses({ session: { diagnostics: [{ code: 'PIXEL_CAPTURE_OMITTED' }] }, pages: [] }, []),
     ['Modo sem imagens: nenhuma captura raster.']);
   assert.deepEqual(projectLimitationClauses({ session: { diagnostics: [{ code: 'DYNAMIC_PROBES_OMITTED_PASSIVE' }] }, pages: [] }, []),
     ['Observação passiva: sem testes interativos de teclado, redimensionamento e movimento.']);
   assert.deepEqual(projectLimitationClauses({ session: { diagnostics: [{ code: 'DYNAMIC_PROBES_INCOMPLETE' }] }, pages: [] }, []), []);
   assert.deepEqual(projectLimitationClauses({ session: { diagnostics: [] }, pages: [] }, []), []);
-  // A cláusula lê a MESMA fonte que a lista (`projectExecutive.limitations` usa só
-  // `model.session.diagnostics`): um diagnóstico que existe apenas na página não pode produzir uma
-  // cláusula na manchete sem entrada correspondente na lista (achado N1 da revisão da 1.1.22).
   assert.deepEqual(projectLimitationClauses({ session: { diagnostics: [] }, pages: [{ diagnostics: [{ code: 'PIXEL_CAPTURE_OMITTED' }] }] }, []), []);
-  // Captura integral omitida distingue miniatura disponível de evidência estrutural.
   assert.deepEqual(projectLimitationClauses({ session: { diagnostics: [{ code: 'FULL_PAGE_CAPTURE_OMITTED' }] }, pages: [] },
     [{ kind: 'element', dataUrl: 'data:image/png;base64,AAAA' }]),
   ['Captura integral omitida: miniaturas de elementos disponíveis.']);
@@ -1321,54 +1153,37 @@ test('cláusula em linguagem simples segue o CÓDIGO do diagnóstico e chega à 
     [{ kind: 'element', dataUrl: null }]),
   ['Captura integral omitida: evidências estruturais de elementos registradas, sem miniaturas PNG disponíveis.']);
 
-  // E a cláusula derivada precisa chegar aos três lugares: aba, HTML entregue e HTML de impressão.
+  // A cláusula derivada chega aos três lugares, no topo da lista curta de limitações do resumo.
   const { model, summary } = await fixture();
   const view = structuredClone(buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash }));
   const clauses = ['Modo sem imagens: nenhuma captura raster.',
     'Observação passiva: sem testes interativos de teclado, redimensionamento e movimento.'];
   view.executive.limitationClauses = clauses;
-  // O documento entregue exige ReportViewV1 congelada.
-  const freezeDeep = value => {
-    if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-      for (const child of Object.values(value)) freezeDeep(child);
-      Object.freeze(value);
-    }
-    return value;
-  };
-  freezeDeep(view);
+  deepFreeze(view);
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const surfaces = [['aba', root.querySelector('[data-report-limitations] summary').textContent]];
+  const surfaces = [['aba', root.querySelector('[data-report-limitations]').querySelectorAll('li').map(node => node.textContent)]];
   for (const forPrint of [false, true]) {
     const html = renderHtmlReport(model, { reportView: view, forPrint });
-    const headline = /Limitações registradas \([\s\S]*?<\/summary>/u.exec(html);
-    assert.ok(headline, `entregue forPrint=${forPrint} precisa do título das limitações`);
-    surfaces.push([`entregue forPrint=${forPrint}`, headline[0].replace(/<[^>]*>/gu, ' ')]);
+    const block = /<div class="limitations" data-report-limitations="">([\s\S]*?)<\/div>/u.exec(html);
+    assert.ok(block, `entregue forPrint=${forPrint} precisa da lista de limitações`);
+    surfaces.push([`entregue forPrint=${forPrint}`, [...block[1].matchAll(/<li>([\s\S]*?)<\/li>/gu)].map(match => match[1])]);
   }
-  for (const [surface, text] of surfaces) {
-    for (const clause of clauses) {
-      assert.ok(text.includes(clause), `${surface} deve trazer a cláusula ${JSON.stringify(clause)}`);
-    }
+  for (const [surface, items] of surfaces) {
+    assert.deepEqual(items.slice(0, 2), clauses, surface);
+    assert.ok(items.length <= 5, `${surface}: lista curta`);
+    assert.equal(items.some(item => /^[A-Z_]{4,}:/u.test(item)), false, `${surface}: sem códigos técnicos`);
   }
-  // A cláusula não entra na contagem do título, que continua sendo o número de itens da lista.
-  assert.match(surfaces[1][1], new RegExp(`Limitações registradas \\(${view.executive.limitations.length}\\)`, 'u'));
 });
 
-test('element-only report discloses the omitted full-page capture in plain language and preserves its technical code in details', async () => {
+test('element-only report discloses the omitted full-page capture in plain language, without the technical code', async () => {
   const { model, summary } = await fixture({ mutateDraft: retainElementEvidenceWithoutFullPage });
   assert.equal(model.evidence.filter(artifact => artifact.kind === 'full-page').length, 0);
-  assert.equal(model.evidence.filter(artifact => artifact.kind === 'element').length > 0, true);
   assert.equal(model.session.diagnostics.some(diagnostic => diagnostic.code === 'FULL_PAGE_CAPTURE_OMITTED'), true);
-
-  const view = buildReportView({
-    model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash,
-  });
+  const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
   const limitations = root.querySelector('[data-report-limitations]');
-
-  assert.match(limitations.querySelector('summary').textContent,
-    /captura integral omitida.*miniaturas de elementos disponíveis/iu);
-  assert.doesNotMatch(limitations.querySelector('summary').textContent, /FULL_PAGE_CAPTURE_OMITTED/u);
-  assert.match(limitations.querySelector('ul').textContent, /FULL_PAGE_CAPTURE_OMITTED/u);
+  assert.match(limitations.textContent, /captura integral omitida.*miniaturas de elementos disponíveis/iu);
+  assert.doesNotMatch(limitations.textContent, /FULL_PAGE_CAPTURE_OMITTED/u);
 });
 
 test('element-only report distinguishes structural element evidence from unavailable PNG thumbnails', async () => {
@@ -1381,20 +1196,14 @@ test('element-only report distinguishes structural element evidence from unavail
       }
     },
   });
-  assert.equal(model.evidence.filter(artifact => artifact.kind === 'full-page').length, 0);
-  assert.equal(model.evidence.filter(artifact => artifact.kind === 'element').length > 0, true);
   assert.equal(model.evidence.some(artifact => artifact.kind === 'element' && Object.hasOwn(artifact, 'dataUrl')), false);
-
-  const view = buildReportView({
-    model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash,
-  });
+  const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
   const limitations = root.querySelector('[data-report-limitations]');
-
-  assert.match(limitations.querySelector('summary').textContent,
-    /captura integral omitida.*evidências estruturais de elementos.*sem miniaturas PNG/iu);
-  assert.doesNotMatch(limitations.querySelector('summary').textContent, /miniaturas de elementos disponíveis/iu);
-  assert.match(limitations.querySelector('ul').textContent, /FULL_PAGE_CAPTURE_OMITTED/u);
+  assert.match(limitations.textContent, /captura integral omitida.*evidências estruturais de elementos.*sem miniaturas PNG/iu);
+  assert.doesNotMatch(limitations.textContent, /miniaturas de elementos disponíveis/iu);
+  // Sem imagem do elemento, o exemplo diz isso em vez de desenhar uma caixa vazia.
+  assert.match(root.querySelector('[data-report-item-card="5.1.1"]').textContent, /Sem imagem deste elemento\./u);
 });
 
 test('capture summary requires the complete canonical limitation instead of trusting its prefix', async () => {
@@ -1404,226 +1213,121 @@ test('capture summary requires the complete canonical limitation instead of trus
   }));
   view.technicalEvidence = view.technicalEvidence.filter(artifact => artifact.kind === 'element');
   view.executive.limitations.push(`${FULL_PAGE_CAPTURE_OMITTED_LIMITATION} texto não canônico`);
-
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  assert.doesNotMatch(root.querySelector('[data-report-limitations]').querySelector('summary').textContent,
-    /captura integral omitida/iu);
+  assert.doesNotMatch(root.querySelector('[data-report-limitations]').querySelectorAll('li')[0].textContent,
+    /captura integral omitida:/iu);
 });
 
-test('renderer keeps filters live-only without mutating the immutable report view', async () => {
+test('renderer never mutates the immutable report view and never exposes raw check keys or session ids', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
-  const root = renderReportView({ view, document: new Document(), onExport() {} });
   const before = structuredClone(view);
-  const filter = root.querySelector('button[data-report-filter="result"][data-filter-value="failed"]');
-  assert.ok(filter);
-  filter.click();
+  const root = renderReportView({ view, document: new Document(), onExport() {} });
   assert.deepEqual(view, before);
-  assert.equal(filter.getAttribute('aria-pressed'), 'true');
-  const renderedIssues = root.querySelectorAll('[data-report-issue]');
-  assert.equal(renderedIssues.some(issue => issue.hidden), true);
-  assert.equal(renderedIssues.some(issue => !issue.hidden), true);
-  assert.equal(renderedIssues.filter(issue => !issue.hidden).every(issue => issue.getAttribute('data-result') === 'failed'), true);
-  assert.match(root.querySelector('[role="status"]').textContent, /filtros não alteram os arquivos exportados/iu);
-  filter.click();
-  assert.equal(filter.getAttribute('aria-pressed'), 'false');
-  assert.equal(renderedIssues.every(issue => !issue.hidden), true);
-  assert.equal(root.textContent.includes('estimativa'), true);
   assert.doesNotMatch(root.textContent, /\["page-1","audita-core","keyboard-focus-trap"\]/u);
-  assert.match(root.textContent, /Verificação não testada: Armadilha de foco — Página 1\./u);
-  assert.doesNotMatch(JSON.stringify(root.dataset), /capability|attempt|revision|lease|tab|window|document/iu);
+  // Só a revisão do modelo fica num atributo (não é texto legível); nada da sessão aparece.
+  const { reportModelRevision, ...dataset } = root.dataset;
+  assert.equal(reportModelRevision, '1');
+  assert.doesNotMatch(JSON.stringify(dataset), /capability|attempt|revision|lease|tab|window|document/iu);
 });
 
-test('live filters expose visible Portuguese labels and apply WCAG levels', async () => {
+test('o cartão mostra os critérios WCAG do item em texto, sem painel de filtros', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  // O agrupador EXTERNO também é `role="group"` (nome acessível "Filtros do relatório vivo"); os grupos
-  // de dimensão são os FILHOS dele. O DOM mínimo deste teste não entende combinador de filho, então a
-  // seleção é estrutural (filhos diretos do agrupador), não por seletor composto.
-  // O relatório também tem o grupo "Baixar relatório" antes dos filtros; o nome acessível
-  // identifica o agrupador certo sem depender da ordem de montagem.
-  const filtersWrapper = root.querySelector('[role="group"][aria-label="Filtros do relatório vivo"]');
-  assert.ok(filtersWrapper);
-  const groups = [...filtersWrapper.children].filter(child => child.getAttribute('role') === 'group');
-
-  assert.deepEqual(groups.map(group => group.getAttribute('aria-label')), [
-    'Filtrar por impacto',
-    'Filtrar por nível WCAG 2.2',
-    'Filtrar por tipo de resultado',
-    'Filtrar por classificação',
-    'Filtrar por página avaliada',
-    'Filtrar por origem da verificação',
-  ]);
-  assert.deepEqual(groups.map(group => group.querySelector('[data-report-filter-label]').textContent), [
-    'Impacto',
-    'Nível WCAG 2.2',
-    'Tipo de resultado',
-    'Classificação',
-    'Página avaliada',
-    'Origem da verificação',
-  ]);
-  const wcagGroup = groups[1];
-  assert.deepEqual(wcagGroup.querySelectorAll('button').map(button => button.getAttribute('data-filter-value')), ['A', 'AA', 'AAA']);
-  assert.deepEqual(wcagGroup.querySelectorAll('button').map(button => button.textContent), [
-    'Nível A (0)', 'Nível AA (2)', 'Nível AAA (1)',
-  ]);
-  assert.doesNotMatch(wcagGroup.textContent, /\b\d+\.\d+(?:\.\d+)?\b/u);
-
-  wcagGroup.querySelector('button[data-filter-value="AA"]').click();
-  const visible = root.querySelectorAll('[data-report-issue]').filter(issue => !issue.hidden);
-  assert.equal(visible.length, 2);
-  assert.equal(visible.every(issue => issue.getAttribute('data-wcag').split(' ').includes('AA')), true);
+  assert.equal(root.querySelector('[aria-label="Filtros do relatório vivo"]'), null);
+  const pills = root.querySelector('[data-report-item-card="5.1.1"]').querySelector('[data-report-card-pills]');
+  assert.match(pills.textContent, /WCAG 2\.4\.7/u);
+  assert.match(pills.textContent, /ABNT 5\.1\.1/u);
 });
 
 const IMPACT_WORDS = Object.freeze({ critical: 'Crítico', serious: 'Alto', moderate: 'Moderado', minor: 'Baixo' });
 
 test('impact wording is one closed vocabulary in the live report, including the suspicion caveat', async () => {
-  async function headingsOf(options) {
-    const { model, summary } = await fixture(options);
-    const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
-    const root = renderReportView({ view, document: new Document(), onExport() {} });
-    // 'minor' passou a ser "Baixo": nenhum ponto do relatório vivo pode dizer "Menor".
-    assert.doesNotMatch(root.textContent, /Menor/u);
-    const impactGroup = [...root.querySelector('[role="group"][aria-label="Filtros do relatório vivo"]').children]
-      .filter(child => child.getAttribute('role') === 'group')[0];
-    for (const button of impactGroup.querySelectorAll('button')) {
-      const word = IMPACT_WORDS[button.getAttribute('data-filter-value')];
-      if (word === undefined) continue; // níveis sem graduação própria mantêm o próprio rótulo
-      assert.match(button.textContent, new RegExp(`^${word} \\(\\d+\\)$`, 'u'));
-    }
-    return root.querySelectorAll('[data-report-issue]')
-      .map(issue => [issue.getAttribute('data-result'), issue.getAttribute('data-impact'),
-        issue.querySelector('[data-report-issue-heading]').textContent]);
-  }
-
-  const confirmed = await headingsOf();
-  assert.ok(confirmed.length > 0, 'a amostra precisa de constatações para fixar o texto');
-  for (const [_result, impact, heading] of confirmed) {
-    const word = IMPACT_WORDS[impact];
-    if (word === undefined) { assert.match(heading, /Impacto não aplicável\./u); continue; }
-    assert.match(heading, new RegExp(`Impacto ${word}\\.`, 'u'));
-  }
-  // Falha confirmada afirma o impacto, sem a condicional.
-  const failed = confirmed.filter(([result]) => result === 'failed');
-  assert.ok(failed.length > 0, 'a amostra precisa de uma falha confirmada');
-  for (const [_result, _impact, heading] of failed) assert.doesNotMatch(heading, /se confirmado/u);
-
-  // A suspeita ('cantTell') troca só o anúncio, nunca o impacto gravado; o texto condicional
-  // é o mesmo de `impactText` e está fixado nos testes do painel e do relatório autônomo.
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  assert.deepEqual(root.querySelectorAll('[data-report-issue]').map(issue => issue.getAttribute('data-impact')),
-    ['moderate', 'none'], 'o impacto projetado é o gravado, sem reclassificação pelo resultado');
+  assert.doesNotMatch(root.textContent, /Menor/u);
+  const badges = root.querySelectorAll('[data-impact-badge]');
+  assert.ok(badges.length > 0);
+  for (const badge of badges) {
+    const word = IMPACT_WORDS[badge.getAttribute('data-impact-badge')];
+    assert.match(badge.textContent, new RegExp(`^Impacto(?: se confirmado)?: ${word}$`, 'u'));
+  }
+  for (const card of root.querySelectorAll('[data-report-item-card][data-result="failed"]')) {
+    assert.doesNotMatch(card.querySelector('[data-report-card-pills]').textContent, /se confirmado/u);
+  }
+  for (const card of root.querySelectorAll('[data-report-item-card][data-result="humanReview"]')) {
+    const badge = card.querySelector('[data-impact-badge]');
+    if (badge) assert.match(badge.textContent, /^Impacto se confirmado: /u);
+  }
+  assert.deepEqual(root.querySelectorAll('[data-report-impact-row]').length, 0);
 });
 
 test('missing ABNT association is explicit in the live report and HTML/PDF source', async () => {
   const { model, summary } = await fixture({ mutateDraft: addEditorialOccurrenceWithoutAbnt });
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const alert = root.querySelector('[data-report-issue][data-result="alerts"]');
-
+  const alert = root.querySelector('[data-report-item-card="__none__"]');
   assert.ok(alert);
-  assert.equal(alert.getAttribute('data-abnt'), '__none__');
-  assert.match(alert.querySelector('[data-report-plain-block="normative"]').textContent, /Sem item ABNT associado/u);
-  assert.match(alert.querySelector('[data-report-technical]').textContent, /Item ABNT: Sem item ABNT associado\./u);
-  assert.doesNotMatch(alert.textContent, /Item ABNT:\s*null|ABNT NBR 17225:\s*(?:\.|sem item\.)/iu);
-  const unassociated = root.querySelector('[data-report-item-group="__none__"]');
-  assert.match(unassociated.querySelector('summary').textContent, /Sem item ABNT associado/);
-  assert.deepEqual(unassociated.querySelectorAll('[data-report-issue]'), [alert]);
-
-  const html = renderHtmlReport(model, { reportView: view });
-  assert.match(html, /data-abnt="__none__"/u);
-  assert.match(html, /ABNT NBR 17225:<\/strong> Sem item ABNT associado\./u);
-  assert.match(html, /Item ABNT:<\/strong> Sem item ABNT associado\./u);
-  assert.doesNotMatch(html, /data-abnt=""|Item ABNT:<\/strong> null|ABNT NBR 17225:<\/strong> (?:sem item\.|\.)/iu);
-
+  assert.equal(alert.getAttribute('data-result'), 'alerts');
+  assert.match(alert.querySelector('[data-report-card-pills]').textContent, /Sem item ABNT associado/u);
+  assert.doesNotMatch(alert.textContent, /ABNT null|ABNT __none__|ABNT \./u);
+  for (const forPrint of [false, true]) {
+    const html = renderHtmlReport(model, { reportView: view, forPrint });
+    assert.match(html, /data-report-item-card="__none__"/u);
+    assert.match(html, /Sem item ABNT associado/u);
+    assert.doesNotMatch(html, /ABNT null|>ABNT __none__</u);
+  }
   const standaloneHtml = renderHtmlReport(model);
   assert.match(standaloneHtml, /<option value="__none__">Sem item ABNT associado<\/option>/u);
   assert.match(standaloneHtml, /ABNT NBR 17225:<\/strong> Sem item ABNT associado\./u);
-  assert.doesNotMatch(standaloneHtml, /data-abnt-item=""|ABNT NBR 17225:<\/strong> (?:null|\.)/iu);
 });
 
-test('live report renders decision-first cards, evidence previews and honest evidence-only navigation', async () => {
+test('live report renders decision-first cards, example images and one honest evidence-only notice', async () => {
   const { model, summary } = await fixture({ mutateDraft: withElementFrame });
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const firstIssue = root.querySelector('[data-report-issue][data-result="failed"]');
-  assert.ok(firstIssue);
-  const orderedBlocks = [firstIssue.querySelector('[data-report-issue-heading]'), ...firstIssue.querySelector('[data-report-issue-details]').children.filter(child => child.tagName !== 'SUMMARY')].map(child => {
-    if (child.getAttribute('data-report-issue-heading') !== null) return 'heading';
-    if (child.getAttribute('data-report-plain-block') !== null) return child.getAttribute('data-report-plain-block');
-    if (child.getAttribute('data-report-evidence-preview') !== null) return 'preview';
-    if (child.getAttribute('data-report-live-action') !== null) return 'live-action';
-    if (child.getAttribute('data-report-consult-evidence') !== null) return 'consult-evidence';
-    if (child.getAttribute('data-report-technical') !== null) return 'technical';
-    return 'unexpected';
-  });
-  assert.deepEqual(orderedBlocks, [
-    'heading', 'impact', 'observed', 'correction', 'announcement', 'normative',
-    'preview', 'live-action', 'consult-evidence', 'technical',
-  ]);
-  assert.match(firstIssue.querySelector('[data-report-issue-heading]').textContent, /Não atendido neste teste|Não conformidade identificada|Moderado/iu);
-  assert.match(firstIssue.querySelector('[data-report-plain-block="impact"]').textContent, /Pessoas que usam apenas teclado/iu);
-  assert.doesNotMatch(firstIssue.querySelector('[data-report-plain-block="observed"]').textContent, /top-document|mixed|page-or-process/u);
-  assert.match(firstIssue.querySelector('[data-report-plain-block="correction"]').textContent, /Correção/iu);
-  assert.match(firstIssue.querySelector('[data-report-plain-block="announcement"]').textContent, /Nome acessível|anúncio estimado|não é transcrição literal/iu);
-  assert.match(firstIssue.querySelector('[data-report-plain-block="normative"]').textContent, /WCAG|ABNT/iu);
-  assert.match(root.querySelector('[data-report-item-reference]').textContent, /Inconformidade ao item .* da ABNT NBR 17225:2025/iu);
-  const preview = firstIssue.querySelector('[data-report-evidence-preview]');
-  assert.equal(preview.querySelectorAll('img').length, 1);
-  assert.equal(preview.querySelectorAll('svg[data-evidence-treatment="failed"]').length, 1);
-  assert.equal(preview.querySelectorAll('[data-evidence-kind="element"]').length, 1);
-  assert.equal(preview.querySelectorAll('[data-evidence-kind="full-page"]').length, 1);
-  assert.equal(firstIssue.querySelectorAll('details').length, 2);
-  const technical = firstIssue.querySelector('[data-report-technical]');
-  assert.equal(technical.getAttribute('open'), null);
-  assert.equal(technical.querySelectorAll('img').length, 0);
-  assert.match(technical.textContent, /Resultado original|Resultado consolidado|Contexto técnico|Página|Motor|Regra|Versão|URL|Horário|Seletor|Snippet|Hash|ID|Proveniência/iu);
-  assert.match(technical.textContent, /ev-control|ev-full/iu);
-  assert.equal(firstIssue.querySelectorAll('img').length, 1);
-  assert.equal(firstIssue.querySelector('[data-report-live-action="evidence-only"]').textContent,
-    'O destaque ao vivo não está disponível neste relatório. Consulte as capturas registradas no momento da auditoria.');
-  assert.equal(firstIssue.querySelector('[data-report-consult-evidence]').getAttribute('href'), '#report-evidence-1');
-  assert.equal(root.querySelectorAll('button[data-report-highlight]').length, 0);
-  assert.doesNotMatch(root.textContent, /Destacar (?:ao vivo|na página)/iu);
-  const positiveIssue = root.querySelector('[data-report-issue][data-result="passed"]');
-  assert.match(positiveIssue.querySelector('[data-report-plain-block="correction"]').textContent, /Nenhuma correção é indicada/iu);
-  assert.doesNotMatch(positiveIssue.querySelector('[data-report-plain-block="correction"]').textContent, /após a correção/iu);
-  assert.equal(root.querySelectorAll('[data-report-evidence]').length, view.technicalEvidence.length);
-  assert.deepEqual(root.querySelectorAll('[data-report-evidence]').map(node => node.getAttribute('id')),
-    view.technicalEvidence.map((_evidence, index) => `report-evidence-${index + 1}`));
+  const card = root.querySelector('[data-report-item-card="5.1.1"]');
+  assert.deepEqual(card.children.map(child => child.tagName.toLowerCase() === 'h4' ? 'title'
+    : child.getAttribute('data-report-card-pills') !== null ? 'pills'
+      : child.tagName === 'DL' ? 'facts'
+        : child.getAttribute('data-report-examples') !== null ? 'examples'
+          : child.getAttribute('data-findings-citation-block') !== null ? 'citation' : 'unexpected'),
+  ['title', 'pills', 'facts', 'examples', 'citation']);
+  assert.match(card.querySelector('[data-report-card-pills]').textContent, /Não conformidade.*Impacto: Moderado/u);
+  assert.match(card.querySelector('dl').textContent, /Pessoas que usam apenas teclado/u);
+  const examples = card.querySelector('[data-report-examples]');
+  assert.equal(examples.querySelectorAll('svg[data-evidence-treatment="failed"]').length, 1);
+  assert.equal(examples.querySelectorAll('[data-report-example="element"]').length, 1);
+  const notices = root.querySelectorAll('[data-report-live-action="evidence-only"]');
+  assert.equal(notices.length, 1, 'o aviso aparece uma vez, no topo das constatações');
+  assert.equal(notices[0].textContent, 'O destaque ao vivo não está disponível neste relatório. Consulte as capturas registradas no momento da auditoria.');
+  assert.equal(root.querySelectorAll('[data-report-highlight-control]').length, 0);
+  assert.equal(root.querySelector('[data-report-item-card="5.1.2"]').tagName, 'LI');
+  const gallery = root.querySelectorAll('[data-report-evidence]');
+  assert.deepEqual(gallery.map(node => node.getAttribute('id')), gallery.map((_node, index) => `report-evidence-${index + 1}`));
   assert.equal(root.querySelector('[data-report-evidence="ev-full"]').getAttribute('data-evidence-kind'), 'full-page');
   assert.equal(root.querySelectorAll('[id]').some(node => /capability|lease|tab|window|document|chrome/iu.test(node.getAttribute('id'))), false);
   const sources = root.querySelectorAll('[data-official-source]');
-  assert.equal(sources.length, 2);
+  assert.equal(sources.length, model.normative.sources.length + 2);
   assert.equal(sources.every(source => source.getAttribute('href') === null && source.getAttribute('src') === null), true);
   assert.equal(root.querySelectorAll('[role="status"][aria-live="polite"]').length, 1);
-  const headings = root.querySelectorAll('h3').map(node => node.textContent);
-  for (const label of ['Não conformidades', 'Alertas', 'Revisões humanas pendentes', 'Resultados positivos']) {
-    assert.equal(headings.includes(label) || headings.some(value => value.startsWith(`${label}:`)), true);
-  }
+  assert.deepEqual(root.querySelector('[data-report-section="3"]').querySelectorAll('h3').map(node => node.textContent),
+    ['Não conformidades e alertas (1)', 'Suspeitas a confirmar (0)', 'Resultados positivos (1)']);
 });
 
-test('view-only temporary-copy report explains the removed copy while preserving occurrence evidence', async () => {
+test('view-only temporary-copy report explains the removed copy while preserving the example images', async () => {
   const { model, summary } = await fixture();
   const view = structuredClone(buildReportView({
     model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash,
   }));
   view.executive.limitations.push(ATTACHED_COPY_RELOADED_MESSAGE);
-
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const issue = root.querySelector('[data-report-issue][data-result="failed"]');
-
-  assert.equal(issue.querySelector('[data-report-live-action="evidence-only"]').textContent,
-    ATTACHED_COPY_EVIDENCE_ONLY_MESSAGE);
-  assert.equal(issue.querySelectorAll('[data-report-highlight-control]').length, 0);
-  assert.match(issue.querySelector('[data-report-plain-block="announcement"]').textContent,
-    /Nome acessível|Anúncio estimado/iu);
-  assert.match(issue.querySelector('[data-report-plain-block="normative"]').textContent, /WCAG 2\.2|ABNT NBR 17225/iu);
-  assert.match(issue.querySelector('[data-report-technical]').textContent, /Seletor|Snippet|Hash/iu);
-  assert.equal(issue.querySelector('[data-report-evidence-preview]').querySelectorAll('img').length > 0, true);
+  assert.equal(root.querySelector('[data-report-live-action="evidence-only"]').textContent, ATTACHED_COPY_EVIDENCE_ONLY_MESSAGE);
+  assert.equal(root.querySelectorAll('[data-report-highlight-control]').length, 0);
+  const card = root.querySelector('[data-report-item-card="5.1.1"]');
+  assert.ok(card.querySelector('[data-report-examples]').querySelectorAll('svg').length > 0);
 });
 
 test('report source controls use session state as authority and limitation text only as the view-only reason', async () => {
@@ -1671,51 +1375,37 @@ test('live report derives occurrence-specific boxes while preserving the pristin
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
 
-  const failed = root.querySelector('[data-report-issue][data-result="failed"]');
-  const failedFigure = failed.querySelector('[data-evidence-kind="element"]');
-  const failedVisual = failedFigure.querySelector('svg[data-evidence-treatment="failed"]');
+  const failed = root.querySelector('[data-report-item-card="5.1.1"]');
+  const failedVisual = failed.querySelector('svg[data-evidence-treatment="failed"]');
   assert.ok(failedVisual);
-  assert.equal(failedVisual.getAttribute('aria-label'),
-    'Elemento local da evidência ev-control captura do elemento com falha, contornado em vermelho por fora do elemento.');
-  assert.equal(failedVisual.querySelector('image').getAttribute('href'), original.dataUrl);
+  assert.match(failedVisual.getAttribute('aria-label'), /^Exemplo 1: .+\. Contorno vermelho: elemento com falha\./u);
+  // Os pixels vêm do registro de imagens da página (uma cópia só), por `<use>`.
+  const reference = failedVisual.querySelector('use').getAttribute('href').slice(1);
+  const registered = root.querySelectorAll('image').find(node => node.getAttribute('id') === reference);
+  assert.equal(registered.getAttribute('href'), original.dataUrl);
   // O alvo e a folga até o contorno ficam nítidos: o furo do escurecimento é o mesmo retângulo do
-  // contorno, desenhado 3 px por fora da borda — não a borda crua, que deixaria a folga escurecida.
-  assert.equal(failedVisual.querySelector('path.evidence-spotlight').getAttribute('d'), 'M0 0H128V88H0ZM21 9H107V55H21Z');
+  // contorno, desenhado 3 px por fora da borda.
+  assert.equal(failedVisual.querySelector('path').getAttribute('d'), 'M0 0H128V88H0ZM21 9H107V55H21Z');
   const failedBox = failedVisual.querySelector('rect[data-evidence-highlight="failed"]');
   assert.deepEqual(['x', 'y', 'width', 'height', 'rx'].map(name => failedBox.getAttribute(name)), ['21', '9', '86', '46', '2']);
-  const failedHalo = failedVisual.querySelector('rect.evidence-halo');
-  assert.deepEqual(['x', 'y', 'width', 'height'].map(name => failedHalo.getAttribute(name)), ['21', '9', '86', '46']);
-  const failedCaption = failedFigure.querySelector('figcaption').textContent;
-  assert.match(failedCaption, /Contorno vermelho: elemento com falha\./u);
-  assert.match(failedCaption, /escurecido só como contexto/u);
-  assert.doesNotMatch(failedCaption, /moldura vermelha sólida/iu);
-
-  assert.equal(root.querySelector('[data-report-issue][data-result="humanReview"]'), null);
-  assert.ok(root.querySelector('[data-report-checklist]'));
   assert.equal(root.querySelectorAll('svg[data-evidence-treatment="review"]').length, 0);
 
-  assert.equal(failed.querySelector('[data-evidence-kind="full-page"]').querySelector('svg'), null);
-  // A ficha de evidência mostra o ELEMENTO com o contorno por fora (antes dela só havia o PNG cru): o
-  // contorno é o mesmo desenho derivado usado nas ocorrências, e a legenda diz que o arquivo baixado não
-  // o contém. O PNG original continua embutido, byte a byte, dentro do SVG.
+  // A ficha da galeria mostra o ELEMENTO com o contorno próprio da ficha, sem impressão digital.
   const fiche = root.querySelector('[data-report-evidence="ev-control"]');
   const ficheVisual = fiche.querySelector('svg[data-evidence-treatment="target"]');
-  assert.equal(ficheVisual.querySelector('image').getAttribute('href'), original.dataUrl);
-  assert.match(fiche.querySelector('figcaption').textContent, /Contorno vermelho: o elemento desta evidência\./u);
-  assert.match(fiche.querySelector('figcaption').textContent, /não tem contorno/u);
+  assert.match(ficheVisual.getAttribute('aria-label'), /Contorno vermelho: o elemento desta evidência\./u);
   assert.deepEqual(model.evidence.find(evidence => evidence.kind === 'element'), originalSnapshot);
 
   const html = renderHtmlReport(model, { reportView: view });
-  assert.match(html, /<svg class="evidence-media evidence-media--marked"[^>]*data-evidence-treatment="failed"[^>]*aria-label="Elemento local da evidência ev-control captura do elemento com falha, contornado em vermelho por fora do elemento\."/u);
+  assert.match(html, /<svg class="evidence-media evidence-media--marked" data-evidence-treatment="failed"[^>]*aria-label="Exemplo 1: [^"]+\. Contorno vermelho: elemento com falha\./u);
   assert.match(html, /<path class="evidence-spotlight" fill-rule="evenodd" d="M0 0H128V88H0ZM21 9H107V55H21Z" aria-hidden="true"><\/path>/u);
   assert.match(html, /<rect class="evidence-highlight evidence-highlight--failed" data-evidence-highlight="failed" x="21" y="9" width="86" height="46" rx="2" aria-hidden="true"><\/rect>/u);
   assert.doesNotMatch(html, /data-evidence-treatment="review"/u);
-  assert.match(html, /data-report-evidence="ev-control"[^]*?Consultar captura ev-control/u);
-  assert.ok(html.includes(original.dataUrl), 'the original raster remains embedded under the derived SVG frame');
+  assert.equal(html.split(original.dataUrl).length - 1, 1, 'the original raster is embedded once, under the derived SVG frame');
   assert.deepEqual(model.evidence.find(evidence => evidence.kind === 'element'), originalSnapshot);
 });
 
-test('one consolidated issue marks every correlated element and keeps one full-page context', async () => {
+test('one item card marks every correlated element as an example, up to three', async () => {
   const { model, summary } = await fixture({
     mutateDraft(draft) {
       const originalEvidence = draft.evidence.find(evidence => evidence.evidenceId === 'ev-control');
@@ -1749,19 +1439,18 @@ test('one consolidated issue marks every correlated element and keeps one full-p
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const issue = view.issues.failed.find(value => value.ruleId === 'focus-visible');
   assert.equal(issue.occurrences.length, 2);
-
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const card = root.querySelector('[data-report-issue][data-result="failed"]');
-  const preview = card.querySelector('[data-report-evidence-preview]');
-  assert.equal(preview.querySelectorAll('[data-evidence-kind="element"]').length, 2);
-  assert.equal(preview.querySelectorAll('svg[data-evidence-treatment="failed"]').length, 2);
-  assert.equal(preview.querySelectorAll('[data-evidence-kind="full-page"]').length, 1);
-
-  const html = renderHtmlReport(model, { reportView: view });
-  const exportedCard = html.match(/<article class="occurrence-card"[^>]*data-result="failed"[^]*?<\/article>/u)?.[0] ?? '';
-  assert.equal((exportedCard.match(/data-evidence-kind="element"/gu) ?? []).length, 2);
-  assert.equal((exportedCard.match(/data-evidence-treatment="failed"/gu) ?? []).length, 2);
-  assert.equal((exportedCard.match(/data-evidence-kind="full-page"/gu) ?? []).length, 1);
+  const card = root.querySelector('[data-report-item-card="5.1.1"]');
+  assert.equal(card.querySelectorAll('[data-report-example="element"]').length, 2);
+  assert.equal(card.querySelectorAll('svg[data-evidence-treatment="failed"]').length, 2);
+  assert.match(card.textContent, /2 elementos/u);
+  assert.match(card.textContent, /#cancelar/u);
+  for (const forPrint of [false, true]) {
+    const html = renderHtmlReport(model, { reportView: view, forPrint });
+    const exported = html.slice(html.indexOf('data-report-item-card="5.1.1"')).split('</article>')[0];
+    assert.equal((exported.match(/data-report-example="element"/gu) ?? []).length, 2);
+    assert.equal((exported.match(/data-evidence-treatment="failed"/gu) ?? []).length, 2);
+  }
 });
 
 test('shared evidence keeps one explicit derivation for each occurrence-specific treatment', () => {
@@ -1831,25 +1520,20 @@ test('human-confirmed failures leave unanswered checks separate without inventin
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const issue = view.issues.failed.find(value => value.ruleId === 'focus-order');
   assert.equal(issue.occurrences.length, 1);
-  assert.deepEqual(issue.occurrences.map(value => value.decision?.answer ?? null), ['não conforme']);
   const pending = view.checklist.find(value => value.ruleId === 'focus-order');
   assert.deepEqual(pending.occurrences.map(value => value.occurrenceId), ['occ-focus-review-2']);
-  assert.ok(view.technicalEvidence.some(value => value.evidenceId === 'ev-control-2'));
 
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const card = root.querySelectorAll('[data-report-issue][data-result="failed"]')
-    .find(value => value.querySelector('[data-report-issue-heading]').textContent.includes('Ordem de foco'));
-  const preview = card.querySelector('[data-report-evidence-preview]');
-  assert.equal(preview.querySelectorAll('svg[data-evidence-treatment="failed"]').length, 1);
-  assert.equal(preview.querySelectorAll('svg[data-evidence-treatment="review"]').length, 0);
-  assert.equal(preview.querySelectorAll('[data-evidence-kind="element"]').length, 1);
-
+  const card = root.querySelector(`[data-report-item-card="${issue.abntItemIds[0]}"]`);
+  assert.equal(card.getAttribute('data-result'), 'failed');
+  assert.equal(card.querySelectorAll('svg[data-evidence-treatment="failed"]').length, 1);
+  assert.equal(card.querySelectorAll('svg[data-evidence-treatment="review"]').length, 0);
+  assert.equal(card.querySelectorAll('[data-report-example="element"]').length, 1);
+  assert.match(card.querySelector('[data-findings-citation]').textContent, /Falha confirmada somente na primeira ocorrência\./u);
   const html = renderHtmlReport(model, { reportView: view });
-  const exportedCard = [...html.matchAll(/<article class="occurrence-card"[^>]*data-result="failed"[^]*?<\/article>/gu)]
-    .map(match => match[0]).find(value => value.includes('Ordem de foco')) ?? '';
-  assert.equal((exportedCard.match(/data-evidence-treatment="failed"/gu) ?? []).length, 1);
-  assert.equal((exportedCard.match(/data-evidence-treatment="review"/gu) ?? []).length, 0);
-  assert.equal((exportedCard.match(/data-evidence-kind="element"/gu) ?? []).length, 1);
+  const exported = html.slice(html.indexOf(`data-report-item-card="${issue.abntItemIds[0]}"`)).split('</article>')[0];
+  assert.equal((exported.match(/data-evidence-treatment="failed"/gu) ?? []).length, 1);
+  assert.equal((exported.match(/data-evidence-treatment="review"/gu) ?? []).length, 0);
 });
 
 test('result report reveals live highlight only after worker approval and emits occurrence correlation only', async () => {
@@ -1903,107 +1587,71 @@ test('result report reveals live highlight only after worker approval and emits 
 test('multiple live occurrences have unique contextual accessible names without exposing live target internals', async () => {
   const { model, summary } = await fixture({
     mutateDraft(draft) {
+      const originalEvidence = draft.evidence.find(evidence => evidence.evidenceId === 'ev-control');
+      draft.evidence.push({ ...structuredClone(originalEvidence), evidenceId: 'ev-control-2', nodeId: 'n-2',
+        selector: { css: '#cancelar', framePath: [] }, hash: 'sha256-element-sample-2' });
       const original = draft.occurrences.find(value => value.occurrenceId === 'occ-focus-failed');
       const duplicate = structuredClone(original);
       duplicate.occurrenceId = 'occ-focus-failed-2';
       duplicate.nodeId = 'n-2';
       duplicate.target.nodeId = 'n-2';
-      duplicate.evidenceIds = ['ev-full'];
-      duplicate.evidenceRefs = ['ev-full'];
+      duplicate.evidenceIds = ['ev-full', 'ev-control-2'];
+      duplicate.evidenceRefs = ['ev-full', 'ev-control-2'];
       draft.occurrences.push(duplicate);
       draft.ruleResults.find(value => value.ruleId === 'focus-visible').targets.push('n-2');
     },
   });
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
   const root = renderReportView({ view, document: new Document(), onExport() {}, onHighlightIntent() {} });
-  const issue = root.querySelectorAll('[data-report-issue][data-result="failed"]')
-    .find(node => node.querySelectorAll('[data-report-highlight-control]').length === 2);
-  assert.ok(issue, 'the two correlated occurrences remain in one issue card');
-  const controls = issue.querySelectorAll('[data-report-highlight-control]');
-  assert.equal(controls.length, 2);
+  const card = root.querySelector('[data-report-item-card="5.1.1"]');
+  const controls = card.querySelectorAll('[data-report-highlight-control]');
+  assert.equal(controls.length, 2, 'the two correlated occurrences remain in one item card');
+  assert.deepEqual(controls.map(control => control.getAttribute('data-report-highlight-control')), ['occ-focus-failed', 'occ-focus-failed-2']);
   const names = controls.map(control => control.querySelector('button').getAttribute('aria-label'));
   assert.equal(new Set(names).size, names.length);
   for (const name of names) {
-    assert.match(name, /Imagem|foco|ocorrência|Página/iu);
+    assert.match(name, /foco|exemplo/iu);
     assert.doesNotMatch(name, /selector|windowId|tabId|documentId/iu);
   }
 });
 
-test('review CSS keeps the summary and evidence usable from 320px through desktop and assistive modes', async () => {
+test('review CSS keeps the summary and evidence usable from 320px through desktop, dark theme and assistive modes', async () => {
   const read = path => readFile(new URL(`../../${path}`, import.meta.url), 'utf8');
-  const [html, css] = await Promise.all([read('src/review/index.html'), read('src/review/review.css')]);
+  const [html, css, tokens] = await Promise.all([read('src/review/index.html'), read('src/review/review.css'), read('src/ui/tokens.css')]);
   assert.equal((html.match(/aria-live="polite"/giu) ?? []).length, 0);
-  assert.match(css, /\[data-report-group\][^{]*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/isu);
-  assert.match(css, /\.matrix-scroll[^{]*\{[^}]*overflow-x:\s*auto/isu);
-  assert.match(css, /\.matrix-scroll[^{]*\{[^}]*min-width:\s*0/isu);
-  assert.match(css, /\.report-view[^{]*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/isu);
-  assert.match(css, /\.report-view\s+:is\(p,\s*li,\s*dd,\s*dt,\s*th,\s*td,\s*code\)[^{]*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*anywhere/isu);
-  assert.match(css, /\.report-metrics[^{]*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/isu);
-  assert.match(css, /@media\s*\(min-width:\s*48rem\)[^]*?\.report-metrics[^{]*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/isu);
-  assert.match(css, /\[data-report-evidence-preview\][^{]*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/isu);
-  assert.match(css, /@media\s*\(min-width:\s*48rem\)[^]*?\[data-report-evidence-preview\][^{]*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/isu);
-  assert.match(css, /\[data-report-issue\][^{]*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*anywhere/isu);
-  assert.match(css, /\[data-report-executive-actions\] button[^{]*\{[^}]*min-height:\s*2\.75rem/isu);
+  assert.match(css, /^@import "\.\.\/ui\/tokens\.css";/u, 'a página usa os tokens da linguagem visual');
+  assert.match(tokens, /@media \(prefers-color-scheme: dark\)/u);
+  assert.match(css, /\.report-view\.report[^{]*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/isu);
+  assert.match(css, /\.table-scroll\{overflow-x:auto/u);
+  assert.match(css, /\.kpi-grid\{display:grid;grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/u);
+  assert.match(css, /@media \(max-width:760px\)\{\.kpi-grid\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}/u);
+  assert.match(css, /\.button\{[^}]*min-height:44px/u);
   assert.match(css, /summary[^{]*\{[^}]*min-height:\s*2\.75rem/isu);
-  assert.match(css, /\.section-nav ul[^{]*\{[^}]*list-style:\s*none/isu);
-  assert.match(css, /\[data-report-metric\][^{]*\{[^}]*border-inline-start/isu);
-  assert.match(css, /\[data-report-metric\] \.metric-value[^{]*\{[^}]*font-size:\s*clamp/isu);
+  assert.match(css, /\.section-nav ul\{[^}]*list-style:none/u);
   assert.match(css, /@media\s*\(forced-colors:\s*active\)/iu);
-  assert.match(css, /@media\s*\(forced-colors:\s*active\)[^]*?\[data-report-executive-actions\] button\s*\{[^}]*background:\s*Canvas[^}]*color:\s*CanvasText[^}]*border-color:\s*ButtonText/isu);
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/iu);
-  assert.match(css, /@media\s+print[^]*?\[data-report-evidence-preview\] figure\[data-evidence-kind="full-page"\][^{]*\{[^}]*break-inside:\s*auto/isu);
-  assert.match(css, /@media\s+print[^]*?\[data-evidence-kind="full-page"\]\s*>\s*\.evidence-media[^{]*\{[^}]*max-height:\s*210mm[^}]*object-fit:\s*contain/isu);
-  assert.match(css, /@media\s+print[^]*?\[data-report-issue\][^}]*\[data-report-technical\][^}]*\[data-report-evidence\][^{]*\{[^}]*break-inside:\s*auto/isu);
+  assert.match(css, /@media print \{[^]*?\[data-screen-only\][^{]*\{\s*display:\s*none !important/u);
+  assert.doesNotMatch(css, /SHA-256|evidence-fiche-help/u);
 });
 
-test('a limitation that is also a policy diagnostic is not stated twice in the details list', async () => {
-  // `deriveSystemLimitations` (text-policy.js) pushes the plain sentence of a closed set of policy
-  // diagnostics into `model.limitations`, and the report projection also carries the `CODE: sentence`
-  // form for traceability. Both in the same list states one limitation twice: the delivered 1.1.19
-  // report rendered 8 entries for 6 distinct sentences on the first page of the PDF. The list keeps
-  // the coded form (that contract is pinned separately) and drops the plain duplicate, and the
-  // headline counts the list. Both renderers are checked here on purpose: the interactive report and
-  // the delivered HTML/PDF are built by different code, and fixing only one of them was a mistake I
-  // already made once.
+test('a limitation that is also a policy diagnostic is stated once, without its technical code', async () => {
   const message = 'Nenhuma captura raster foi coletada no modo sem imagens.';
   const coded = `PIXEL_CAPTURE_OMITTED: ${message}`;
   const { model, summary } = await fixture();
-  // The plain sentence arrives through `model.limitations` and the coded form through the projection,
-  // which is the delivered state. The view is cloned so the two can be pushed, then frozen again
-  // because the delivered renderer requires a frozen ReportViewV1.
   const view = structuredClone(buildReportView({
     model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash,
   }));
-  view.executive.limitations.push(message, coded);
-  Object.freeze(view.executive.limitations);
-  Object.freeze(view);
-
-  const assertList = (items, where) => {
-    assert.equal(items.filter(value => value === message).length, 0,
-      `${where}: a frase simples não pode se repetir junto da forma com código: ${JSON.stringify(items)}`);
-    assert.equal(items.filter(value => value === coded).length, 1,
-      `${where}: a forma com código é o que a lista mantém`);
-  };
-
+  view.executive.limitations.unshift(message, coded);
+  deepFreeze(view);
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const interactive = root.querySelector('[data-report-limitations]');
-  const interactiveItems = [...interactive.querySelectorAll('li')].map(node => node.textContent);
-  assertList(interactiveItems, 'relatório interativo');
-  assert.match(interactive.querySelector('summary').textContent,
-    new RegExp(`Limitações registradas \\(${interactiveItems.length}\\)`, 'u'),
-    'relatório interativo: a contagem do título precisa contar o que a lista mostra');
-
+  const items = root.querySelector('[data-report-limitations]').querySelectorAll('li').map(node => node.textContent);
+  assert.equal(items.filter(value => value === message).length, 1, `relatório interativo: ${JSON.stringify(items)}`);
+  assert.equal(items.some(value => value.includes('PIXEL_CAPTURE_OMITTED')), false);
   for (const forPrint of [false, true]) {
     const html = renderHtmlReport(model, { reportView: view, forPrint });
-    // The print document opens the disclosures, so the tag carries `open` as well.
-    const found = /<details[^>]*data-report-limitations[^>]*>([\s\S]*?)<\/details>/u.exec(html);
-    assert.ok(found, `HTML entregue (forPrint=${forPrint}) sem o bloco de limitações; blocos presentes: ${
-      [...new Set(html.match(/data-report-[a-z-]+/gu) ?? [])].slice(0, 14).join(', ')}`);
-    const block = found[1];
-    const deliveredItems = [...block.matchAll(/<li>([\s\S]*?)<\/li>/gu)].map(match => match[1]);
-    assertList(deliveredItems, `HTML entregue (forPrint=${forPrint})`);
-    assert.match(block, new RegExp(`Limitações registradas \\(${deliveredItems.length}\\)`, 'u'),
-      `HTML entregue (forPrint=${forPrint}): a contagem do título precisa contar o que a lista mostra`);
+    const block = /<div class="limitations" data-report-limitations="">([\s\S]*?)<\/div>/u.exec(html)[1];
+    assert.equal((block.match(new RegExp(message.replace('.', '\\.'), 'gu')) ?? []).length, 1, `forPrint=${forPrint}`);
+    assert.doesNotMatch(block, /PIXEL_CAPTURE_OMITTED/u);
   }
 });
 
@@ -2033,35 +1681,40 @@ test('a checagem de nome acessível reprova um controle sem nome (não vacuidade
   assert.deepEqual(controlesSemNome('<button aria-label="Exportar"></button><button>Imprimir</button><input type="hidden">'), []);
 });
 
-test('todo controle do documento entregue tem nome acessível, no relatório e no resumo impresso', async () => {
+test('todo controle do documento entregue tem nome acessível, e a versão de impressão não tem controles', async () => {
   const { model, summary } = await fixture();
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
-  for (const forPrint of [false, true]) {
-    const html = renderHtmlReport(model, { reportView: view, forPrint });
-    const botoes = [...html.matchAll(/<button/gu)].length;
-    assert.ok(botoes > 0, `forPrint=${forPrint}: a varredura precisa encontrar controles, senão é vacuosa`);
-    assert.deepEqual(controlesSemNome(html), [], `forPrint=${forPrint}: controles sem nome acessível`);
-  }
+  const html = renderHtmlReport(model, { reportView: view });
+  assert.ok([...html.matchAll(/<button/gu)].length > 0, 'a varredura precisa encontrar controles, senão é vacuosa');
+  assert.deepEqual(controlesSemNome(html), []);
+  assert.equal([...renderHtmlReport(model, { reportView: view, forPrint: true }).matchAll(/<button|<input/gu)].length, 0);
 });
 
-test('a check with thousands of occurrences keeps a bounded number of technical blocks and highlight controls', async () => {
+test('a check with thousands of occurrences keeps a bounded number of examples and highlight controls', async () => {
   const { model, summary } = await fixture();
   const view = structuredClone(buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash }));
   const issue = view.issues.failed[0];
   const total = REPORT_VIEW_ISSUE_DETAIL_LIMIT * 30;
   const source = { ...issue.occurrences[0], outcome: 'failed' };
-  issue.occurrences = Array.from({ length: total }, (_, index) => ({ ...source, occurrenceId: `occ-massa-${index + 1}` }));
+  issue.occurrences = Array.from({ length: total }, (_, index) => ({
+    ...source, occurrenceId: `occ-massa-${index + 1}`, evidenceRefs: index < 5 ? source.evidenceRefs : [],
+  }));
   issue.occurrenceIds = issue.occurrences.map(value => value.occurrenceId);
   view.issues = { failed: [issue], alerts: [], humanReview: [], passed: [] };
+  deepFreeze(view);
   const started = performance.now();
   const root = renderReportView({ view, document: new Document(), onExport() {}, onHighlightIntent() {} });
   assert.ok(performance.now() - started < 20_000);
-  const article = root.querySelector('[data-report-issue]');
-  assert.equal(article.querySelectorAll('[data-report-occurrence-technical]').length, REPORT_VIEW_ISSUE_DETAIL_LIMIT);
-  assert.equal(article.querySelectorAll('[data-report-highlight-control]').length, REPORT_VIEW_ISSUE_DETAIL_LIMIT);
-  const omitted = article.querySelectorAll('[data-report-omitted]').map(node => node.getAttribute('data-report-omitted'));
-  assert.deepEqual(omitted.sort(), [String(total - REPORT_VIEW_ISSUE_DETAIL_LIMIT), String(total - REPORT_VIEW_ISSUE_DETAIL_LIMIT)]);
-  assert.match(article.textContent, /exportações JSON-LD\/EARL e CSV/u);
+  const card = root.querySelector('[data-report-item-card="5.1.1"]');
+  assert.ok(card.querySelectorAll('[data-report-highlight-control]').length <= 3);
+  assert.ok(card.querySelectorAll('[data-report-example]').length <= 3);
+  const examples = card.querySelectorAll('[data-report-example]').length;
+  const elements = total - 5 + 1;
+  assert.match(card.textContent, new RegExp(`${elements} elementos`, 'u'));
+  assert.equal(card.querySelector('[data-report-omitted]').getAttribute('data-report-omitted'), String(elements - examples));
+  assert.match(card.textContent, /lista completa no CSV/u);
+  const html = renderHtmlReport(model, { reportView: view, forPrint: true });
+  assert.ok(html.length < 400_000, 'o documento não cresce com o número de ocorrências');
 });
 
 // Um mesmo requisito pode ser constatado em vários elementos. Na tela do "Abrir relatório completo" a
@@ -2113,69 +1766,45 @@ async function clickCopy(button) {
 test('item com quatro constatações: um único texto para citação, abrangendo os quatro elementos', async () => {
   const { view } = await boardView({ findings: true });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const article = root.querySelector('[data-findings-item="5.1.1"]');
-  const rows = article.querySelectorAll('[data-findings-occurrence]');
-  assert.equal(rows.length, 4, 'a lista continua mostrando cada elemento');
-  for (const row of rows) {
-    assert.match(row.textContent, /Elemento: bloco com o texto/u);
-    assert.match(row.textContent, /Constatação \(verificação automática\)/u);
-    assert.equal(row.querySelectorAll('[data-findings-citation]').length, 0, 'o parágrafo por elemento sai de cena');
-    assert.equal(row.querySelectorAll('[data-findings-copy]').length, 0, 'o botão por elemento sai de cena');
-  }
-  const citations = article.querySelectorAll('[data-findings-citation]');
+  const card = root.querySelector('[data-report-item-card="5.1.1"]');
+  const citations = card.querySelectorAll('[data-findings-citation]');
   assert.equal(citations.length, 1);
   assert.equal(citations[0].getAttribute('data-findings-citation-scope'), 'item');
-  const copyButtons = article.querySelectorAll('[data-findings-copy]');
+  const copyButtons = card.querySelectorAll('[data-findings-copy]');
   assert.equal(copyButtons.length, 1);
-  const block = article.querySelector('[data-findings-citation-block="item"]');
-  assert.ok(block, 'o texto único vive num bloco próprio, depois da lista');
+  const block = card.querySelector('[data-findings-citation-block="item"]');
   assert.equal(block.querySelector('[data-findings-citation]'), citations[0]);
   assert.equal(block.querySelector('[data-findings-copy]'), copyButtons[0]);
-  assert.ok(article.textContent.includes('Texto para citação (abrange os 4 elementos acima)'));
   for (const name of ['Saúde', 'Educação', 'Tributos', 'Ouvidoria']) assert.ok(citations[0].textContent.includes(`“${name}”`), name);
   assert.match(citations[0].textContent, /foram constatadas 4 ocorrências em desacordo com o item 5\.1\.1 \(Indicador de foco visível, requisito\) da ABNT NBR 17225:2025/u);
   assert.equal((citations[0].textContent.match(/verificação automática da ferramenta Audita Acessibilidade/gu) ?? []).length, 1);
-  // O botão único copia exatamente o texto consolidado que aparece na tela.
+  assert.doesNotMatch(citations[0].textContent, /SHA-256|Evidência|ev-control|ev-full/u, 'o texto para citação não traz IDs internos nem impressões digitais');
   const copied = await clickCopy(copyButtons[0]);
   assert.deepEqual(copied, [citations[0].textContent]);
   assert.equal(copyButtons[0].textContent, 'Texto copiado');
 });
 
-test('item com uma constatação só: nada muda na tela do relatório', async () => {
+test('item com uma constatação só: o texto para citação é o da própria constatação', async () => {
   const { view } = await boardView({ findings: false });
   const root = renderReportView({ view, document: new Document(), onExport() {} });
-  const article = root.querySelector('[data-findings-item="5.1.1"]');
-  assert.equal(article.querySelectorAll('[data-findings-occurrence]').length, 1);
-  const citations = article.querySelectorAll('[data-findings-citation]');
+  const card = root.querySelector('[data-report-item-card="5.1.1"]');
+  const citations = card.querySelectorAll('[data-findings-citation]');
   assert.equal(citations.length, 1);
-  assert.equal(citations[0].getAttribute('data-findings-citation-scope'), null, 'sem consolidação o parágrafo é o de sempre');
-  assert.equal(citations[0].getAttribute('data-findings-citation-block'), null);
-  const row = article.querySelector('[data-findings-occurrence]');
-  assert.equal(row.querySelectorAll('[data-findings-citation]').length, 1, 'a citação continua dentro do item da lista');
-  const copy = row.querySelectorAll('[data-findings-copy]');
+  assert.equal(citations[0].textContent, view.findingsBoard.groups.notMet[0].findings[0].citation);
+  const copy = card.querySelectorAll('[data-findings-copy]');
   assert.equal(copy.length, 1);
   assert.equal(copy[0].textContent, 'Copiar texto para citação');
-  assert.equal(copy[0].getAttribute('data-findings-citation-block'), null);
-  assert.equal((article.textContent.match(/Texto para citação \(abrange/gu) ?? []).length, 0);
   const copied = await clickCopy(copy[0]);
   assert.deepEqual(copied, [citations[0].textContent]);
 });
 
-test('a exportação entregue mantém uma citação por elemento, sem o texto consolidado', async () => {
-  const { model, summary, view } = await boardView({ findings: true });
+test('a exportação entregue traz o MESMO texto consolidado por item, também no PDF', async () => {
+  const { model, view } = await boardView({ findings: true });
   for (const forPrint of [false, true]) {
     const html = renderHtmlReport(model, { reportView: view, forPrint });
-    assert.equal((html.match(/data-findings-occurrence=/gu) ?? []).length, 4, `forPrint=${forPrint}`);
-    assert.equal((html.match(/data-findings-citation[\s>]/gu) ?? []).length, 4, `forPrint=${forPrint}`);
-    assert.doesNotMatch(html, /data-findings-citation-scope/u);
-    assert.doesNotMatch(html, /Texto para citação \(abrange/u);
-    assert.doesNotMatch(html, /foram constatadas 4 ocorrências/u);
-  }
-  // Cada constatação exportada continua sendo o texto por elemento que o quadro já produzia.
-  const entry = view.findingsBoard.groups.notMet[0];
-  const html = renderHtmlReport(model, { reportView: view });
-  for (const finding of entry.findings) {
-    assert.ok(html.includes(escapeForAssertion(finding.citation)), finding.occurrenceId);
+    assert.equal((html.match(/data-findings-citation=""/gu) ?? []).length, 1, `forPrint=${forPrint}`);
+    assert.match(html, /foram constatadas 4 ocorrências/u);
+    assert.equal(/data-findings-copy/u.test(html), !forPrint, 'o botão de copiar só existe na tela');
   }
 });
 

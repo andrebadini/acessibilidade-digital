@@ -312,12 +312,13 @@ test('a leitura por Tab na verificação guiada grava cada resposta e fecha uma 
   assert.match(delivered, /data-keyboard-map-page=/u, 'o mapa do teclado precisa acompanhar o HTML entregue');
   assert.match(delivered, /Leitura por Tab — o que o leitor de tela fala/u);
   assert.match(delivered, /4 de 4 conferidos/u);
-  assert.equal((delivered.match(/data-tab-reading-row=/gu) ?? []).length, 4, 'as quatro linhas respondidas aparecem no documento entregue');
+  // No relatório enxuto as linhas da leitura por Tab usam `data-report-tab-row` (1.2.0).
+  assert.equal((delivered.match(/data-report-tab-row=/gu) ?? []).length, 4, 'as quatro linhas respondidas aparecem no documento entregue');
   // No documento entregue o que a pessoa escreveu sai entre aspas, como citação.
   assert.match(delivered, new RegExp(`O que deveria dizer: “${NOTA_LINK}”`, 'u'));
   assert.match(delivered, new RegExp(`O que deveria dizer: “${NOTA_BOTAO}”`, 'u'));
   assert.equal((delivered.match(/data-report-tab-reading-finding/gu) ?? []).length, 1, 'uma constatação única');
-  const start = delivered.indexOf('<p data-report-tab-reading-finding>');
+  const start = delivered.indexOf('data-report-tab-reading-finding');
   assert.notEqual(start, -1, 'a constatação do tema precisa existir no documento entregue');
   const finding = delivered.slice(start, delivered.indexOf('</p>', start));
   assert.match(finding, /Em 2 pontos da sequência de Tab/u);

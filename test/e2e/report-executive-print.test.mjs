@@ -13,7 +13,7 @@ import { buildReportView } from '../../src/review/report-view.js';
 import { applyReviewDecisions, createReviewDecision } from '../../src/core/review/decisions.js';
 import { createCdpPipeTransport, resolveRealChromeTestBinary, startFixtureServer, terminateChromeProcess } from './support/real-chrome.mjs';
 
-test('executive print keeps the complete ABNT matrix and reduces actual PDFs in live and downloaded reports', { timeout: 90_000 }, async t => {
+test('printing the live and downloaded reports keeps the essentials visible and leaves the screen-only parts out', { timeout: 90_000 }, async t => {
   const binary = resolveRealChromeTestBinary();
   assert.ok(binary, 'Configure AUDITA_E2E_CHROME for native PDF verification.');
   const inventory = await createInstalledCoreRuleInventory();
@@ -37,7 +37,10 @@ test('executive print keeps the complete ABNT matrix and reduces actual PDFs in 
   })) };
   const summary = await buildCompleteReportSummary({ model, executionCheckpoint: checkpoint, inventory });
   const view = buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash });
-  const routes = new Map([['/downloaded', { status: 200, headers: { 'content-type': 'text/html;charset=utf-8' }, body: renderHtmlReport(model, { reportView: view }) }]]);
+  const routes = new Map([
+    ['/downloaded', { status: 200, headers: { 'content-type': 'text/html;charset=utf-8' }, body: renderHtmlReport(model, { reportView: view }) }],
+    ['/print', { status: 200, headers: { 'content-type': 'text/html;charset=utf-8' }, body: renderHtmlReport(model, { reportView: view, forPrint: true }) }],
+  ]);
   for (const path of await readdir(new URL('../../src/', import.meta.url), { recursive: true })) {
     if (!/\.(?:js|css)$/u.test(path)) continue;
     routes.set(`/src/${path}`, { status: 200, headers: { 'content-type': path.endsWith('.js') ? 'text/javascript' : 'text/css' },
@@ -60,7 +63,7 @@ test('executive print keeps the complete ABNT matrix and reduces actual PDFs in 
     assert.equal(result.exceptionDetails, undefined, JSON.stringify(result.exceptionDetails));
     return result.result.value;
   };
-  const waitReady = () => evaluate(`new Promise((resolve,reject)=>{let tries=0;const check=()=>{if(document.querySelector('[data-report-print-summary]'))resolve(true);else if(++tries>200)reject(Error('REPORT_NOT_READY'));else setTimeout(check,25)};check()})`);
+  const waitReady = () => evaluate(`new Promise((resolve,reject)=>{let tries=0;const check=()=>{if(document.querySelector('[data-report-section="7"]'))resolve(true);else if(++tries>200)reject(Error('REPORT_NOT_READY'));else setTimeout(check,25)};check()})`);
   const print = async name => {
     const result = await command('Page.printToPDF', { preferCSSPageSize: true, printBackground: true, displayHeaderFooter: false, generateTaggedPDF: true });
     const pdf = Buffer.from(result.data, 'base64');
@@ -68,76 +71,40 @@ test('executive print keeps the complete ABNT matrix and reduces actual PDFs in 
     if (process.env.AUDITA_PRINT_QA_DIR) await writeFile(join(process.env.AUDITA_PRINT_QA_DIR, `${name}.pdf`), pdf, { flag: 'wx' });
     return [...pdf.toString('latin1').matchAll(/\/Type\s*\/Page\b/gu)].length;
   };
-  for (const mode of ['downloaded', 'live']) {
+  const pages = {};
+  for (const mode of ['downloaded', 'live', 'print']) {
     await command('Page.navigate', { url: `${server.origin}/${mode}` });
     await waitReady();
     await evaluate('document.fonts.ready.then(()=>true)');
     const screenHistory = await evaluate(`(() => {
       const history=document.querySelector('[data-review-history]');
-      return {closed:history&&!history.open,records:history?.querySelectorAll('[data-review-record]').length,
+      return {table:history?.tagName,records:history?.querySelectorAll('[data-review-record]').length,
         scripts:history?.querySelectorAll('script').length};
     })()`);
-    assert.deepEqual(screenHistory, { closed: true, records: 2, scripts: 0 });
+    assert.deepEqual(screenHistory, { table: 'TABLE', records: 2, scripts: 0 }, mode);
     await command('Emulation.setEmulatedMedia', { media: 'print' });
-    await evaluate(`window.dispatchEvent(new Event('beforeprint'))`);
-    const printHistory = await evaluate(`(() => {
+    const printed = await evaluate(`(() => {
+      const visible=node=>{for(let p=node;p;p=p.parentElement)if(getComputedStyle(p).display==='none')return false;return true};
       const history=document.querySelector('[data-review-history]');
-      const visible=node=>{for(let p=node;p;p=p.parentElement)if(getComputedStyle(p).display==='none')return false;return true};
-      const note=[...history.querySelectorAll('dd')].find(node=>node.textContent.startsWith('INICIO-REVISAO'));
-      return {visible:visible(history),allNotes:note?.textContent===${JSON.stringify(longNote)},
-        end:document.body.innerText.includes('FIM-REVISAO-NATIVA'),
-        reviewer:document.body.innerText.includes('Avaliadora QA do histórico'),
-        producer:document.body.innerText.includes('Versão da extensão que realizou a auditoria: 0.1.0'),
-        noHorizontalClip:note.scrollWidth<=note.clientWidth+1};
+      const note=[...history.querySelectorAll('.answer__note')].find(node=>node.textContent.startsWith('INICIO-REVISAO'));
+      const text=document.body.innerText;
+      return {history:visible(history),allNotes:note?.textContent===${JSON.stringify(longNote)},
+        end:text.includes('FIM-REVISAO-NATIVA'),
+        reviewer:text.includes('Avaliadora QA do histórico'),
+        producer:/Versão da extensão que realizou a auditoria\\s+0\\.1\\.0/iu.test(text),
+        noHorizontalClip:note.scrollWidth<=note.clientWidth+1,
+        screenOnlyHidden:[...document.querySelectorAll('[data-screen-only]')].every(node=>!visible(node)),
+        buttonsHidden:[...document.querySelectorAll('button')].every(node=>!visible(node)),
+        sections:[...document.querySelectorAll('[data-report-section]')].every(visible),
+        noFingerprint:!/hash|sha-256/iu.test(text) && !text.includes(${JSON.stringify(view.modelHash)})};
     })()`);
-    for (const [key, value] of Object.entries(printHistory)) assert.equal(value, true, `${mode}: ${key}`);
-    const fullPages = await print(`${mode}-full`);
-    await evaluate(`window.dispatchEvent(new Event('afterprint'))`);
-    await command('Emulation.setEmulatedMedia', { media: '' });
-    assert.equal(await evaluate(`document.querySelector('[data-review-history]').open`), false);
-    if (process.env.AUDITA_PRINT_QA_DIR) {
-      await evaluate(`document.querySelector('[data-review-history]').open=true;document.querySelector('[data-review-history]').scrollIntoView({block:'start',behavior:'instant'})`);
-      const shot = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
-      await writeFile(join(process.env.AUDITA_PRINT_QA_DIR, `${mode}-history.png`), Buffer.from(shot.data, 'base64'), { flag: 'wx' });
-      await evaluate(`document.querySelector('[data-review-history]').open=false`);
-    }
-    // Intercept only the OS print dialog. Capture the real renderer's document
-    // at the exact window.print boundary, then rasterize it with native Chrome.
-    const snapshot = await evaluate(`(() => {
-      window.print=()=>{const snapshot=document.documentElement.cloneNode(true);snapshot.querySelectorAll('script').forEach(node=>node.remove());window.__printSnapshot=snapshot.outerHTML};
-      document.querySelector('[data-report-print-summary]').click();
-      return {html:window.__printSnapshot,restored:!document.querySelector('[data-print-layout="summary"]')};
-    })()`);
-    assert.equal(snapshot.restored, true);
-    assert.ok(snapshot.html?.includes('data-print-layout="summary"'));
-    const { frameTree } = await command('Page.getFrameTree');
-    await command('Page.setDocumentContent', { frameId: frameTree.frame.id, html: snapshot.html });
-    await command('Emulation.setEmulatedMedia', { media: 'print' });
-    const retained = await evaluate(`(() => {
-      const visible=node=>{for(let p=node;p;p=p.parentElement)if(getComputedStyle(p).display==='none')return false;return true};
-      return {items:[...document.querySelectorAll('[data-report-matrix] tbody tr')].filter(visible).map(row=>row.querySelector('th').textContent),
-        annexHidden:!visible(document.querySelector('[data-report-annex]')),
-        detailsHidden:[...document.querySelectorAll('[data-report-issue]')].every(node=>!visible(node)),
-        historyHidden:!visible(document.querySelector('[data-review-history]')),
-        historyNotice:document.querySelector('[data-report-summary-note]').textContent.includes('conclusões humanas detalhadas'),
-        note:visible(document.querySelector('[data-report-summary-note]')),
-        essentials:['Sumário executivo', 'Matriz completa', 'Metodologia'].map(prefix=>{
-          const heading=[...document.querySelectorAll('h2')].find(node=>node.textContent.startsWith(prefix));
-          return [prefix, Boolean(heading) && visible(heading.closest('section') ?? heading.parentElement)];
-        }),
-        identity:document.body.innerText.includes(${JSON.stringify(view.modelHash)})&&document.body.innerText.includes(${JSON.stringify(view.auditId)}),
-        producer:document.body.innerText.includes('Versão da extensão que realizou a auditoria: 0.1.0')};
-    })()`);
-    assert.deepEqual(retained.items, view.matrix.map(row => row.id));
-    // Por título, não por número: uma seção nova no meio desloca as seguintes, e o resumo executivo
-    // tem de manter sumário, matriz e metodologia em qualquer numeração.
-    for (const key of ['annexHidden', 'detailsHidden', 'historyHidden', 'historyNotice', 'note', 'identity', 'producer']) {
-      assert.equal(retained[key], true, `${mode}: ${key}`);
-    }
-    for (const [title, kept] of retained.essentials) assert.equal(kept, true, `${mode}: o resumo executivo precisa manter "${title}"`);
-    const summaryPages = await print(`${mode}-summary`);
-    assert.ok(summaryPages > 1 && summaryPages < fullPages, `${mode}: full=${fullPages}, summary=${summaryPages}`);
-    t.diagnostic(`${mode}: full=${fullPages} pages; summary=${summaryPages} pages; all146ABNTitems; noindividualevidence`);
+    for (const [key, value] of Object.entries(printed)) assert.equal(value, true, `${mode}: ${key}`);
+    pages[mode] = await print(`${mode}-full`);
     await command('Emulation.setEmulatedMedia', { media: '' });
   }
+  // A impressão da tela, a do HTML baixado e a do PDF entregue são a mesma folha enxuta.
+  // A amostra traz uma nota humana de ~4 mil caracteres, que aparece inteira na tabela e na citação.
+  assert.ok(pages.print <= 12, `PDF entregue curto: ${pages.print} páginas`);
+  assert.ok(pages.downloaded <= pages.print + 1, JSON.stringify(pages));
+  t.diagnostic(`páginas: ${JSON.stringify(pages)}`);
 });

@@ -43,7 +43,7 @@ test('the report records the version that performed the audit', { timeout: 300_0
   await waitForValue(report, `Boolean(document.querySelector('button[data-report-export]'))`, value => value === true, { timeoutMs: 30_000 });
 
   const line = await evaluate(report,
-    `[...document.querySelectorAll('p')].map(node => node.textContent).find(text => /Versão da extensão/u.test(text ?? '')) ?? null`);
+    `document.querySelector('[data-report-fact="Versão da extensão que realizou a auditoria"]')?.textContent ?? null`);
   assert.ok(line, 'o relatório precisa declarar a versão que realizou a auditoria');
   assert.ok(line.includes(manifest.version),
     `o relatório registra a versão do manifesto em execução: esperado ${manifest.version}, obtido "${line}"`);
