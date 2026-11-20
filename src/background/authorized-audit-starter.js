@@ -1005,10 +1005,12 @@ export function createAuthorizedAuditStarter(input) {
       // (`pixelAttemptLifecycle.prepareResume`) é a MESMA trilha que devolve o `consentId`; aqui só se
       // recusa seguir quando os dois discordam.
       if (liveRecord.consentId !== null && !liveRecord.attemptHandle) throw new Error('TERMINAL_COMMIT_DENIED');
+      const perfCommit = perfBegin();
       const committed = await pixelAttemptLifecycle.commitTerminal({
         auditId: candidate.auditId, model: candidate.model, checkpoint: candidate.checkpoint,
         latestState: latest, expectedRevision: 1, attemptHandle: liveRecord.attemptHandle,
       });
+      perfEnd(candidate.auditId, 'persist-commit-idb', perfCommit);
       const result = exact(committed, ['revision', 'modelHash']);
       if (!result || result.revision !== 1 || result.modelHash !== candidate.modelHash) throw new Error('TERMINAL_COMMIT_DENIED');
       try {
@@ -1032,14 +1034,19 @@ export function createAuthorizedAuditStarter(input) {
               urlSessionDigest: liveRecord.grant.target.initialUrlSessionDigest,
               urlEvidence: liveRecord.grant.target.initialUrlEvidence,
             };
-        await recordHighlightBinding(freeze({
-          snapshot: {
-            model: candidate.model,
-            modelRevision: candidate.modelRevision,
-            modelHash: candidate.modelHash,
-          },
-          observedTarget: highlightTarget,
-        }));
+        const perfBinding = perfBegin();
+        try {
+          await recordHighlightBinding(freeze({
+            snapshot: {
+              model: candidate.model,
+              modelRevision: candidate.modelRevision,
+              modelHash: candidate.modelHash,
+            },
+            observedTarget: highlightTarget,
+          }));
+        } finally {
+          perfEnd(candidate.auditId, 'persist-vinculo-destaque', perfBinding);
+        }
       } catch { /* a ausência de prova ao vivo mantém o relatório em evidências coletadas */ }
       const confirmed = freeze({ ...pending, commitState: 'confirmed', updatedAt: safeEpoch(epochNow) });
       await writeConfirmed(sessionArea, ACTIVE_AUDIT_JOB_KEY, confirmed, activeRecord, 'ACTIVE_AUDIT_JOB_DENIED');

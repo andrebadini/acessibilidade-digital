@@ -187,6 +187,22 @@ test('atomically stores and re-reads a canonical failed terminal model with revi
   });
 });
 
+test('a releitura verificada da mesma revisão reaproveita o modelo já verificado (sem re-hashear)', async () => {
+  const store = createAuditStore({ indexedDB: createFakeIndexedDb() });
+  const auditId = 'terminal-verified-cache';
+  const { model, checkpoint, latest } = await terminalFixture(auditId);
+  await store.commitAuditWithCheckpointIfAbsent(
+    auditId, model, checkpoint, latest,
+    { now: '2026-08-29T12:00:00.000Z', deleteAfterCompleteExport: false },
+  );
+  const first = await store.getReportRevision(auditId);
+  const second = await store.getReportRevision(auditId);
+  assert.equal(isAuditIntegrityVerified(first.model), true);
+  assert.equal(second.model, first.model, 'mesma revisão e mesmo hash: o modelo verificado é o mesmo objeto imutável');
+  assert.equal(Object.isFrozen(second.model), true);
+  assert.deepEqual(second.checkpoint, checkpoint);
+});
+
 test('atomically creates a terminal model, checkpoint companion, revision and latest exactly once', async t => {
   for (const [backend, factory] of storeFactories()) await t.test(backend, async () => {
     const store = factory();
