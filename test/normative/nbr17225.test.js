@@ -154,3 +154,21 @@ test('validation requires a human reason for manual records', () => {
     'Razão humana ausente em 5.1.1'
   ]);
 });
+
+test('validation rejects items without WCAG, invalid printed levels, manual items with rules and shared rules', () => {
+  const base = NBR17225_ITEMS[0];
+  const items = [
+    cloneItem(base, { id: 'test.no-wcag', wcag: [] }),
+    cloneItem(base, { id: 'test.level', ruleIds: ['test-level'], wcag: [{ id: '2.4.7', level: 'AA', printedLevel: 'AAAA' }] }),
+    cloneItem(base, { id: 'test.manual', evaluation: 'manual', humanReason: 'Revisão.', ruleIds: ['test-manual'] }),
+  ];
+  assert.deepEqual(validateNormativeData({ items }), [
+    'Item sem critério WCAG: test.no-wcag',
+    'Nível impresso inválido em test.level para 2.4.7: AAAA',
+    'Item manual com ruleIds: test.manual',
+  ]);
+  const shared = [cloneItem(base, { id: 'test.a' }), cloneItem(base, { id: 'test.b' })];
+  assert.deepEqual(validateNormativeData({ items: shared }), [
+    'Regra vinculada a mais de um item: focus-visible (test.a e test.b)',
+  ]);
+});

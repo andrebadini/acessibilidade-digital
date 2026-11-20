@@ -178,7 +178,9 @@ test('sem componentes coletados, gestos, arraste, ponteiro, movimento e mudança
     const value = await evaluate(ruleId, canvasOnly);
     assert.equal(value.outcome, 'cantTell', ruleId);
     assert.equal(value.targets[0].nodeId, 'document', ruleId);
-    assert.equal(value.targets[0].data.reason, 'page-level-insufficient-observation', ruleId);
+    assert.equal(value.targets[0].data.reason, 'page-level-human-judgment', ruleId);
+    assert.equal(validateCoreRuleTargetInventory(value.ruleId, value.outcome,
+      value.targets.map(({ selectorHint, ...target }) => target)), true, `${ruleId}: aceito pela fronteira do relatório`);
   }
   // Itens que só existem com o tipo de conteúdo coletado continuam não aplicáveis sem ele.
   for (const ruleId of ['context-change-on-input', 'control-feedback', 'list-purpose', 'table-purpose']) {

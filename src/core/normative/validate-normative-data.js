@@ -24,6 +24,7 @@ export function validateNormativeData({
     seenIds.add(item.id);
   }
 
+  const ruleOwners = new Map();
   for (const item of items) {
     if (!CLASSIFICATIONS.includes(item.classification)) {
       errors.push(`Classificação inválida em ${item.id}: ${item.classification}`);
@@ -46,8 +47,30 @@ export function validateNormativeData({
       }
     }
 
+    if (item.wcag.length === 0) errors.push(`Item sem critério WCAG: ${item.id}`);
+    for (const reference of item.wcag) {
+      if (!['A', 'AA', 'AAA'].includes(reference.printedLevel)) {
+        errors.push(`Nível impresso inválido em ${item.id} para ${reference.id}: ${reference.printedLevel}`);
+      }
+    }
+
     if (item.evaluation === 'automated' && item.ruleIds.length === 0) {
       errors.push(`Item automatizado sem ruleIds: ${item.id}`);
+    }
+
+    // Item manual não tem regra: uma regra vinculada poderia concluir sozinha o que a norma só permite
+    // concluir com revisão humana.
+    if (item.evaluation === 'manual' && item.ruleIds.length > 0) {
+      errors.push(`Item manual com ruleIds: ${item.id}`);
+    }
+
+    for (const ruleId of item.ruleIds) {
+      const owner = ruleOwners.get(ruleId);
+      if (owner !== undefined && owner !== item.id) {
+        errors.push(`Regra vinculada a mais de um item: ${ruleId} (${owner} e ${item.id})`);
+      } else {
+        ruleOwners.set(ruleId, item.id);
+      }
     }
 
     if (['assisted', 'manual'].includes(item.evaluation) && item.humanReason.trim() === '') {
