@@ -483,3 +483,67 @@ test('a first decision cannot arrive with an invented trail of previous answers'
     revisions: [{ answer: 'não conforme', evaluator: 'Outra Pessoa', decidedAt: '2026-08-26T14:00:00.000Z', note: 'nunca existiu' }] });
   assert.throws(() => applyReviewDecisions(model(), [forged]), /respostas anteriores/u);
 });
+
+// ---- 1.2.0: a revisão humana só fecha o item quando responde por tudo o que ficou em aberto ----
+
+function linkedModel({ otherOutcome, pages } = {}) {
+  const base = model();
+  return {
+    ...structuredClone(base),
+    ...(pages ? { pages } : {}),
+    ruleResults: [
+      ...structuredClone(base.ruleResults),
+      { ruleId: 'other-rule', outcome: otherOutcome, mode: 'automated', nbrItems: ['5.1.2'] },
+    ],
+    itemResults: base.itemResults.map(item => ({
+      ...item, ruleResults: item.id === '5.1.2' ? ['assist-rule', 'other-rule'] : ['auto-rule'],
+    })),
+  };
+}
+
+const outcomeOf = (reviewed, itemId = '5.1.2') => reviewed.itemResults.find(item => item.id === itemId).outcome;
+
+test('"conforme" em todas as perguntas não dá por atendido um item cuja outra regra não chegou a rodar', () => {
+  const both = [decision('occ-a'), decision('occ-b')];
+  assert.equal(outcomeOf(applyReviewDecisions(linkedModel({ otherOutcome: 'untested' }), both)), 'cantTell');
+  assert.equal(outcomeOf(applyReviewDecisions(linkedModel({ otherOutcome: 'passed' }), both)), 'passed');
+  assert.equal(outcomeOf(applyReviewDecisions(linkedModel({ otherOutcome: 'inapplicable' }), both)), 'passed');
+  // Regra inconclusiva sem nenhuma ocorrência respondida: a revisão não cobriu essa parte do item.
+  assert.equal(outcomeOf(applyReviewDecisions(linkedModel({ otherOutcome: 'cantTell' }), both)), 'cantTell');
+  // "Não conforme" continua prevalecendo sobre qualquer lacuna.
+  assert.equal(outcomeOf(applyReviewDecisions(linkedModel({ otherOutcome: 'untested' }),
+    [decision('occ-a'), decision('occ-b', 'não conforme', { note: 'x' })])), 'failed');
+});
+
+test('"não se aplica" nas perguntas não rebaixa a não aplicável um item que a verificação automática já deu por atendido', () => {
+  const nsa = [decision('occ-a', 'não se aplica'), decision('occ-b', 'não se aplica')];
+  assert.equal(outcomeOf(applyReviewDecisions(linkedModel({ otherOutcome: 'passed' }), nsa)), 'passed');
+  assert.equal(outcomeOf(applyReviewDecisions(linkedModel({ otherOutcome: 'inapplicable' }), nsa)), 'inapplicable');
+});
+
+test('no lote, nenhuma resposta humana dá o item por atendido se alguma página ficou sem auditoria', () => {
+  const both = [decision('occ-a'), decision('occ-b')];
+  const complete = [{ pageId: 'page-1', status: 'complete' }, { pageId: 'page-2', status: 'complete' }];
+  assert.equal(outcomeOf(applyReviewDecisions(linkedModel({ otherOutcome: 'passed', pages: complete }), both)), 'passed');
+  for (const status of ['failed', 'cancelled']) {
+    const pages = [complete[0], { pageId: 'page-2', status }];
+    const reviewed = applyReviewDecisions(linkedModel({ otherOutcome: 'passed', pages }), both);
+    assert.equal(outcomeOf(reviewed), 'cantTell', status);
+    assert.equal(outcomeOf(applyReviewDecisions(linkedModel({ otherOutcome: 'passed', pages }),
+      [decision('occ-a'), decision('occ-b', 'não conforme', { note: 'x' })])), 'failed', status);
+  }
+});
+
+test('sem contexto, a derivação da 1.1.63 continua disponível para validar auditorias guardadas', () => {
+  const occurrences = [{ ruleId: 'assist-rule' }];
+  const answers = [{ answer: 'não se aplica' }];
+  assert.equal(deriveReviewedItemOutcome('cantTell', occurrences, answers), 'inapplicable');
+  assert.equal(deriveReviewedItemOutcome('cantTell', occurrences, answers, {
+    linkedRules: [{ ruleId: 'assist-rule', outcome: 'cantTell' }, { ruleId: 'auto', outcome: 'passed' }],
+    coverageComplete: true,
+  }), 'passed');
+  assert.equal(deriveReviewedItemOutcome('cantTell', occurrences, [{ answer: 'conforme' }], {
+    linkedRules: [{ ruleId: 'assist-rule', outcome: 'cantTell' }, { ruleId: 'auto', outcome: 'untested' }],
+    coverageComplete: true,
+  }), 'cantTell');
+});

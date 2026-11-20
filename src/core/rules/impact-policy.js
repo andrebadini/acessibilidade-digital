@@ -62,7 +62,9 @@ const TABLE = Object.freeze({
   'hover-focus-content-persistent': 'serious',
   'hover-focus-content-dismissible': 'serious',
   'hover-focus-additional-content': 'moderate',
-  'custom-component-instructions': 'moderate',
+  // 5.1.16 é o requisito que a recomendação 5.1.15 (comportamento previsível) também cumpre: não
+  // pode pesar menos que ela.
+  'custom-component-instructions': 'serious',
   'concurrent-input-mechanisms': 'minor',
 
   // Ponteiro alternativo: barreira para quem não usa ponteiro preciso.
@@ -140,8 +142,10 @@ const TABLE = Object.freeze({
 
   // Links: finalidade e identificação.
   'link-purpose-as-link': 'moderate',
-  'link-purpose-without-context': 'serious',
-  'link-purpose-in-context': 'moderate',
+  // 5.7.3 (recomendação, nível AAA) e 5.7.4 (requisito, nível A): o link que nem com o contexto diz
+  // a que serve é a barreira maior; a recomendação não pode pesar mais que o requisito que ela cumpre.
+  'link-purpose-without-context': 'moderate',
+  'link-purpose-in-context': 'serious',
   'bypass-block-links': 'moderate',
   'new-window-link-warning': 'minor',
   'file-link-identification': 'minor',

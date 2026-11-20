@@ -107,6 +107,9 @@ export function aggregateBatchAudits({
   if (reviewDecisions.length > 0) {
     itemResults = structuredClone(applyReviewDecisions({
       auditId: batchAuditId,
+      // As páginas entram para que a revisão humana não dê o item por atendido quando alguma página
+      // do lote ficou sem auditoria (falha ou cancelamento).
+      pages,
       itemResults,
       ruleResults,
       occurrences,

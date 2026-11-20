@@ -120,11 +120,18 @@ const TARGET_GROUPS = Object.freeze({
 });
 
 const LANDMARK_ROLES = new Set(['banner', 'complementary', 'contentinfo', 'form', 'main', 'navigation', 'region', 'search']);
+// Itens cuja ausência de alvos coletados NÃO prova a ausência do tipo de conteúdo: gestos, arraste,
+// acionamento por ponteiro, movimento do aparelho e mudanças de contexto podem estar num canvas, num
+// elemento sem semântica ou na própria página (redirecionamento), fora do que o coletor reconhece como
+// componente. Sem alvos, eles pedem revisão da página em vez de virar "não aplicável".
 const PAGE_LEVEL_WHEN_EMPTY = new Set([
   'hover-focus-additional-content', 'hover-focus-content-persistent',
   'hover-focus-content-dismissible', 'single-key-shortcuts',
   'single-key-shortcut-control', 'full-keyboard-access',
-  'partial-keyboard-access', 'concurrent-input-mechanisms'
+  'partial-keyboard-access', 'concurrent-input-mechanisms',
+  'predictable-context-change', 'context-change-on-focus',
+  'single-pointer-cancellation', 'pointer-gesture-alternative',
+  'dragging-movement-alternative', 'motion-actuation-alternative'
 ]);
 
 function scopedCandidates(ruleId, nodes) {

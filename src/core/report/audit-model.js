@@ -11,7 +11,7 @@ import {
   OUTCOMES,
   TEST_MODES,
 } from '../result.js';
-import { createReviewDecision, deriveReviewedItemOutcome, REVIEW_MODES } from '../review/decisions.js';
+import { createReviewDecision, deriveReviewedItemOutcome, reviewedItemContext, REVIEW_MODES } from '../review/decisions.js';
 import { REVIEW_MARKS_ITEM_ID } from '../review/review-marks.js';
 import { canonicalStringify } from './canonical-json.js';
 import { isCompatibleCoreTestedWcagRefs } from './tested-criteria.js';
@@ -1101,6 +1101,7 @@ function validateItemAuthority(model, ruleById, checkedAxe, reviewGraph) {
     occurrencesByItem.set(occurrence.nbrItemRef, occurrences);
   }
 
+  const ruleOutcomeById = new Map((model.ruleResults ?? []).map(rule => [rule.ruleId, rule.outcome]));
   for (const item of model.itemResults) {
     const state = states.get(item.id);
     if (!state || canonicalStringify(item.ruleResults) !== canonicalStringify(state.ruleResults)) {
@@ -1129,10 +1130,15 @@ function validateItemAuthority(model, ruleById, checkedAxe, reviewGraph) {
       throw new TypeError('Resultado de item possui revisão incompleta ou sem grafo de decisões válido.');
     }
 
-    const reviewedOutcome = deriveReviewedItemOutcome(state.outcome, itemOccurrences, decisions);
+    // Derivação atual (cobre regras não executadas, páginas do lote sem auditoria e "não se aplica"
+    // sobre item já atendido) ou a da 1.1.63, que as auditorias guardadas registraram.
+    const reviewedOutcome = deriveReviewedItemOutcome(state.outcome, itemOccurrences, decisions,
+      reviewedItemContext({ ruleResults: state.ruleResults }, ruleOutcomeById, model.pages));
+    const legacyReviewedOutcome = deriveReviewedItemOutcome(state.outcome, itemOccurrences, decisions);
     const expectedReview = deriveItemReviewSummary(decisions);
-    if (item.originalOutcome !== state.outcome || item.reviewedOutcome !== reviewedOutcome ||
-      item.outcome !== reviewedOutcome || canonicalStringify(item.review) !== canonicalStringify(expectedReview)) {
+    if (item.originalOutcome !== state.outcome ||
+      (item.reviewedOutcome !== reviewedOutcome && item.reviewedOutcome !== legacyReviewedOutcome) ||
+      item.outcome !== item.reviewedOutcome || canonicalStringify(item.review) !== canonicalStringify(expectedReview)) {
       throw new TypeError('Revisão do item diverge das fontes e decisões autoritativas validadas.');
     }
   }

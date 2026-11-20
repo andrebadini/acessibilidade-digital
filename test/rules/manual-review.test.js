@@ -165,3 +165,23 @@ test('content within an observed AX landmark is not reported as outside regions'
   assert.equal(value.outcome, 'inapplicable');
   assert.deepEqual(value.targets, []);
 });
+
+test('sem componentes coletados, gestos, arraste, ponteiro, movimento e mudança de contexto pedem revisão da página em vez de "não aplicável" (1.2.0)', async () => {
+  // Uma página só com um canvas: o coletor não reconhece componente nenhum, mas o canvas pode ser
+  // operado por arraste, gesto, toque ou movimento do aparelho. A ausência de alvo não prova a ausência
+  // do tipo de conteúdo.
+  const canvasOnly = snapshot([record('canvas', 'canvas')]);
+  for (const ruleId of [
+    'predictable-context-change', 'context-change-on-focus', 'single-pointer-cancellation',
+    'pointer-gesture-alternative', 'dragging-movement-alternative', 'motion-actuation-alternative',
+  ]) {
+    const value = await evaluate(ruleId, canvasOnly);
+    assert.equal(value.outcome, 'cantTell', ruleId);
+    assert.equal(value.targets[0].nodeId, 'document', ruleId);
+    assert.equal(value.targets[0].data.reason, 'page-level-insufficient-observation', ruleId);
+  }
+  // Itens que só existem com o tipo de conteúdo coletado continuam não aplicáveis sem ele.
+  for (const ruleId of ['context-change-on-input', 'control-feedback', 'list-purpose', 'table-purpose']) {
+    assert.equal((await evaluate(ruleId, canvasOnly)).outcome, 'inapplicable', ruleId);
+  }
+});
