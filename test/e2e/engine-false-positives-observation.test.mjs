@@ -26,6 +26,8 @@ const PAGE = `<!doctype html><html lang="pt-BR"><head><title>Padrões corretos</
     <input id="busca" type="search" placeholder="Buscar no portal">
   </form>
   <div inert><input id="atras-do-modal" type="text"></div>
+  <x-campo><template shadowrootmode="open"><label for="campo">Nome</label><input id="campo" type="text"></template></x-campo>
+  <x-campo><template shadowrootmode="open"><label for="campo">Sobrenome</label><input id="campo" type="text"></template></x-campo>
   <div id="combo" role="combobox" aria-label="Estado" aria-expanded="false" tabindex="0">São Paulo</div>
   <div id="inativo" role="button" aria-disabled="true" tabindex="0" class="desabilitado">Enviar</div>
 </main>
@@ -60,7 +62,8 @@ test('padrões corretos não são acusados pelo motor próprio em Chrome real', 
   assert.equal(rule('new-window-link-warning').outcome, 'passed', JSON.stringify(rule('new-window-link-warning')));
   // 5.9.8: "current-password webauthn" é declaração válida.
   assert.ok(!rule('input-purpose').targets.some(target => domId(target) === 'senha'), JSON.stringify(rule('input-purpose')));
-  // 5.9.3: campo só com placeholder é suspeita, não falha; campo dentro de `inert` não é avaliado.
+  // 5.9.3: campo só com placeholder é suspeita, não falha; campo dentro de `inert` não é avaliado; o
+  // mesmo id em duas instâncias de componente web (cada uma na sua raiz de sombra) não é ambíguo.
   const association = rule('form-label-association');
   assert.notEqual(association.outcome, 'failed', JSON.stringify(association));
   assert.deepEqual(association.targets.map(domId), ['busca']);

@@ -495,3 +495,12 @@ test('aviso de nova guia na descrição acessível ou em inglês não é acusado
   assert.equal(failed.outcome, 'failed');
   assert.deepEqual(failed.targets.map(item => item.nodeId), ['silent']);
 });
+
+test('id igual na página e num iframe não torna ambígua a referência aria-labelledby', async () => {
+  const result = await evaluate('accessible-component-name', snapshot([
+    record('rotulo', 'span', { attributes: { id: 'titulo' } }),
+    record('btn', 'button', { attributes: { 'aria-labelledby': 'titulo' }, role: 'button', accessibleName: 'Enviar' }),
+    record('rotulo-frame', 'span', { attributes: { id: 'titulo' }, frameId: 'f-1', framePath: ['n-9'] })
+  ]));
+  assert.equal(result.outcome, 'passed');
+});

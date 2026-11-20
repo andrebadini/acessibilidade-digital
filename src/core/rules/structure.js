@@ -7,6 +7,7 @@ import {
   domIdIndex,
   hasAttribute,
   hasOwn,
+  idMatches,
   invalidReferences,
   isHidden,
   missingSnapshotResult,
@@ -18,6 +19,7 @@ import {
   roleOf,
   snapshotParts,
   tagOf,
+  scopeResolver,
   target
 } from './snapshot.js';
 
@@ -441,7 +443,7 @@ function listSemantics(snapshot) {
     if (candidates.length === 0) return result('inapplicable', 'Não há listas observáveis.');
     // Índices por documento montados uma vez: antes, cada item com id varria a página inteira duas
     // vezes (dono por aria-owns e unicidade do id), e uma lista grande custava segundos.
-    const documentOf = node => `${node.frameId ?? 'main'}\u0000${JSON.stringify(node.framePath ?? [])}`;
+    const documentOf = scopeResolver(index);
     const ownersByReference = new Map();
     const idCounts = new Map();
     for (const candidate of nodes) {
@@ -577,7 +579,7 @@ function tableHeaders(snapshot) {
     const cells = nodes.filter(node => !isHidden(node) &&
       (tagOf(node) === 'td' || roleOf(node) === 'cell') && !insidePresentationalTable(node, index));
     if (cells.length === 0) return result('inapplicable', 'Não há células de dados para associar a cabeçalhos.');
-    const ids = domIdIndex(nodes);
+    const ids = domIdIndex(nodes, index);
     const failures = [];
     let incomplete = false;
     for (const cell of cells) {
@@ -594,7 +596,7 @@ function tableHeaders(snapshot) {
       }
       const references = normalizeText(attribute(cell, 'headers')).split(' ').filter(Boolean);
       if (references.length === 0 || references.some(id => {
-        const header = ids.get(id)?.[0];
+        const header = idMatches(ids, cell, id)[0];
         return !header || (tagOf(header) !== 'th' && !['columnheader', 'rowheader'].includes(roleOf(header)));
       })) {
         failures.push(target(cell, 'Associe esta célula a cabeçalhos semânticos válidos.', {
@@ -604,7 +606,7 @@ function tableHeaders(snapshot) {
       }
 
       const cellTable = enclosingTable(cell, index);
-      const headerTables = references.map(id => enclosingTable(ids.get(id)[0], index));
+      const headerTables = references.map(id => enclosingTable(idMatches(ids, cell, id)[0], index));
       if (!cellTable.complete || headerTables.some(value => !value.complete)) {
         incomplete = true;
       } else if (!cellTable.table || headerTables.some(value => !value.table)) {

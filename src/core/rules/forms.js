@@ -5,6 +5,7 @@ import {
   domIdIndex,
   hasAttribute,
   hasOwn,
+  idMatches,
   isFormField,
   isHidden,
   missingSnapshotResult,
@@ -15,6 +16,7 @@ import {
   roleOf,
   snapshotParts,
   tagOf,
+  scopeResolver,
   target
 } from './snapshot.js';
 
@@ -128,11 +130,12 @@ const FIRST_LABELABLE = new WeakMap();
 function firstLabelableOf(label, index) {
   let cache = FIRST_LABELABLE.get(index);
   if (!cache) {
+    const scopeOf = scopeResolver(index);
     cache = new Map();
     for (const node of index.values()) {
       if (!isNativeLabelable(node)) continue;
       for (const ancestor of ancestorNodes(node, index).ancestors) {
-        if (tagOf(ancestor) === 'label' && documentKey(ancestor) === documentKey(node) && !cache.has(ancestor)) {
+        if (tagOf(ancestor) === 'label' && scopeOf(ancestor) === scopeOf(node) && !cache.has(ancestor)) {
           cache.set(ancestor, node);
         }
       }
@@ -167,7 +170,7 @@ function formFieldLabel(snapshot) {
     // viram alvo por campo em vez de pendência agregada — mas continuam em revisão, porque a norma
     // admite propósito visualmente evidente e nem recorte nem posição provam ausência de percepção.
     const index = nodeIndex(nodes);
-    const ids = domIdIndex(nodes);
+    const ids = domIdIndex(nodes, index);
     const labelsByFor = new Map();
     for (const node of nodes) {
       if (tagOf(node) !== 'label' || !hasAttribute(node, 'for')) continue;
@@ -209,12 +212,13 @@ function nestedLabel(field, index, ids) {
   return chain.complete && chain.ancestors.some(node => labelAssociatedWithField(node, field, ids, index));
 }
 
-const documentKey = node => JSON.stringify([node.frameId ?? 'main', node.framePath ?? []]);
+// Rótulo e campo só se associam dentro do mesmo escopo de árvore (documento e componente com Shadow
+// DOM): `for` não atravessa a fronteira da sombra, e o rótulo implícito também não.
 
 function labelAssociatedWithField(label, field, ids, index) {
-  if (tagOf(label) !== 'label' || documentKey(label) !== documentKey(field)) return false;
+  if (tagOf(label) !== 'label' || ids.scopeOf(label) !== ids.scopeOf(field)) return false;
   if (hasAttribute(label, 'for')) {
-    const matches = ids.get(normalizeText(attribute(label, 'for'))) ?? [];
+    const matches = idMatches(ids, label, normalizeText(attribute(label, 'for')));
     return matches.length === 1 && matches[0] === field;
   }
   const chain = ancestorNodes(field, index);
@@ -229,23 +233,17 @@ function formLabelAssociation(snapshot) {
     if (fields.length === 0 && labels.length === 0) {
       return result('inapplicable', 'Não há campos ou rótulos de formulário aplicáveis.');
     }
-    const nodesByDocument = new Map();
-    for (const node of nodes) {
-      const key = documentKey(node);
-      if (!nodesByDocument.has(key)) nodesByDocument.set(key, []);
-      nodesByDocument.get(key).push(node);
-    }
-    const idsByDocument = new Map([...nodesByDocument].map(([key, values]) => [key, domIdIndex(values)]));
     const index = nodeIndex(nodes);
+    const ids = domIdIndex(nodes, index);
+    const documentKey = ids.scopeOf;
     const labelsByTarget = new Map();
     const failures = [];
     const review = [];
 
     for (const label of labels) {
       if (!hasAttribute(label, 'for')) continue;
-      const ids = idsByDocument.get(documentKey(label));
       const forId = normalizeText(attribute(label, 'for'));
-      const matches = ids.get(forId) ?? [];
+      const matches = idMatches(ids, label, forId);
       if (matches.length === 0) {
         failures.push(target(label, 'Corrija a referência for deste rótulo.', {
           reason: 'missing-idref', attribute: 'for'
@@ -263,10 +261,9 @@ function formLabelAssociation(snapshot) {
     }
 
     for (const field of fields) {
-      const ids = idsByDocument.get(documentKey(field));
       const ariaLabels = normalizeText(attribute(field, 'aria-labelledby')).split(/\s+/u).filter(Boolean);
       const ariaAssociated = ariaLabels.length > 0 && ariaLabels.every(id =>
-        (ids.get(id) ?? []).length === 1);
+        idMatches(ids, field, id).length === 1);
       const id = normalizeText(attribute(field, 'id'));
       const referencedLabels = id ? labelsByTarget.get(`${documentKey(field)}:${id}`) ?? [] : [];
       let explicitLabelsValid = false;
@@ -303,7 +300,7 @@ function formLabelAssociation(snapshot) {
         }));
         continue;
       }
-      if (id && (ids.get(id)?.length ?? 0) > 1 && referencedLabels.length > 0) {
+      if (id && idMatches(ids, field, id).length > 1 && referencedLabels.length > 0) {
         failures.push(target(field, 'Use um ID único para associar o rótulo a este campo.', {
           reason: 'ambiguous-idref', attribute: 'for'
         }));
@@ -341,6 +338,7 @@ function formLabelAssociation(snapshot) {
 function relatedFieldsGrouping(snapshot) {
   return formResult(snapshot, ({ nodes }) => {
     const index = nodeIndex(nodes);
+    const documentKey = scopeResolver(index);
     let incomplete = false;
     const groupedTypes = fieldsOf(nodes).filter(node => {
       const type = normalizeText(attribute(node, 'type')).toLowerCase();

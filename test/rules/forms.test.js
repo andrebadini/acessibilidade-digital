@@ -693,3 +693,26 @@ test('rótulos implícitos e explícitos continuam associados depois da indexaç
     ['f1b', 'missing-association'], ['l3', 'missing-idref']
   ]);
 });
+
+test('o mesmo id em duas instâncias de um componente web não é id duplicado (escopo de Shadow DOM)', async () => {
+  // Forma medida no DOMSnapshot do Chrome 155: não há nó da raiz de sombra, e todo nó de dentro da
+  // sombra (em qualquer profundidade) vem marcado com shadowRootType.
+  const instance = n => [
+    record(`host-${n}`, 'x-campo', { children: [`box-${n}`] }),
+    record(`box-${n}`, 'div', { parentId: `host-${n}`, children: [`label-${n}`, `span-${n}`], shadowRootType: 'open' }),
+    record(`label-${n}`, 'label', { parentId: `box-${n}`, attributes: { for: 'campo' }, shadowRootType: 'open' }),
+    record(`span-${n}`, 'span', { parentId: `box-${n}`, children: [`input-${n}`], shadowRootType: 'open' }),
+    record(`input-${n}`, 'input', { parentId: `span-${n}`, attributes: { id: 'campo' }, accessibleName: 'Nome', shadowRootType: 'open' })
+  ];
+  const result = await evaluate('form-label-association', snapshot([...instance(1), ...instance(2)]));
+  assert.equal(result.outcome, 'passed', JSON.stringify(result.targets));
+  // Rótulo fora da sombra não alcança o campo de dentro dela.
+  const outside = await evaluate('form-label-association', snapshot([
+    record('fora', 'label', { attributes: { for: 'campo' } }),
+    ...instance(1).filter(node => node.tagName !== 'label')
+  ]));
+  assert.equal(outside.outcome, 'failed');
+  assert.deepEqual(outside.targets.map(item => [item.nodeId, item.data.reason]), [
+    ['fora', 'missing-idref'], ['input-1', 'missing-association']
+  ]);
+});
