@@ -682,3 +682,33 @@ test('builds a valid revisable model when every page failed or was cancelled bef
     assert.doesNotMatch(JSON.stringify(final), /REMOVE|token=/u);
   }
 });
+
+test('no lote, a resposta "conforme" não dá o item por atendido quando outra página ficou sem auditoria (1.2.0)', async () => {
+  const child = await childModel('child-reviewed-gap', 'https://reviewed-gap.example.test/');
+  const reviewed = recordReviewDecision(child, {
+    auditId: child.auditId, itemId: '5.1.4', occurrenceId: 'occ-1', answer: 'conforme',
+    evaluator: 'Pessoa avaliadora', decidedAt: '2026-08-28T11:01:00.000Z', mode: 'assisted',
+  });
+  assert.equal(reviewed.itemResults.find(item => item.id === '5.1.4').outcome, 'passed');
+  const remapped = await remapAuditPage(reviewed, { batchAuditId: 'batch-reviewed-gap', pageId: 'page-1' });
+  const window = { startedAt: '2026-08-28T11:00:00.000Z', endedAt: '2026-08-28T11:01:00.000Z' };
+
+  const complete = await enrichAuditForReport(aggregateBatchAudits({
+    batchAuditId: 'batch-reviewed-gap', pageResults: [remapped], ...window, status: 'partial',
+  }), OPTIONS);
+  assert.equal(complete.itemResults.find(item => item.id === '5.1.4').outcome, 'passed');
+
+  const failedPage = createBatchFailurePage({
+    pageId: 'page-2', requestedUrl: 'https://gap.example.test/', status: 'failed', attempted: true,
+    startedAt: '2026-08-28T11:00:46.000Z', endedAt: '2026-08-28T11:00:50.000Z',
+    code: 'BATCH_PAGE_FAILED', message: 'A página não pôde ser auditada.',
+  });
+  const withGap = await enrichAuditForReport(aggregateBatchAudits({
+    batchAuditId: 'batch-reviewed-gap', pageResults: [remapped, failedPage], ...window, status: 'partial',
+  }), OPTIONS);
+  const item = withGap.itemResults.find(value => value.id === '5.1.4');
+  assert.equal(item.originalOutcome, 'cantTell');
+  assert.equal(item.outcome, 'cantTell');
+  assert.ok(withGap.itemResults.every(value => value.outcome !== 'passed'),
+    'com uma página sem auditoria, nenhum item do lote pode constar como atendido');
+});

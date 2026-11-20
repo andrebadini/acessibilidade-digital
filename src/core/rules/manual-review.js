@@ -126,6 +126,16 @@ const PAGE_LEVEL_WHEN_EMPTY = new Set([
   'single-key-shortcut-control', 'full-keyboard-access',
   'partial-keyboard-access', 'concurrent-input-mechanisms'
 ]);
+// Itens cuja ausência de componentes coletados NÃO prova a ausência do tipo de conteúdo: gestos, arraste,
+// acionamento por ponteiro, movimento do aparelho e mudanças de contexto podem estar num canvas, num
+// elemento sem semântica ou na própria página (redirecionamento), fora do que o coletor reconhece como
+// componente. Sem alvos, eles pedem a mesma revisão da página que pedem com vários alvos, em vez de
+// virar "não aplicável".
+const PAGE_REVIEW_WHEN_EMPTY = new Set([
+  'predictable-context-change', 'context-change-on-focus',
+  'single-pointer-cancellation', 'pointer-gesture-alternative',
+  'dragging-movement-alternative', 'motion-actuation-alternative'
+]);
 
 function scopedCandidates(ruleId, nodes) {
   const observedRole = node => normalizeText(node.axRole).toLowerCase() || roleOf(node);
@@ -156,7 +166,7 @@ function scopedCandidates(ruleId, nodes) {
 function assistedReview(snapshot, item, ruleId = item.ruleIds[0]) {
   return reviewResult(snapshot, ({ document, nodes }) => {
     const candidates = scopedCandidates(ruleId, nodes);
-    if (Array.isArray(candidates) && candidates.length === 0) {
+    if (Array.isArray(candidates) && candidates.length === 0 && !PAGE_REVIEW_WHEN_EMPTY.has(ruleId)) {
       if (!PAGE_LEVEL_WHEN_EMPTY.has(ruleId)) {
         return result('inapplicable', `Não há alvos observáveis para revisar: ${item.title}.`);
       }

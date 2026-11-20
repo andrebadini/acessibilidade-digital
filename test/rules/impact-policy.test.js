@@ -115,3 +115,18 @@ test('os rótulos de impacto são os mesmos em toda a interface', () => {
   assert.equal(impactText(null), null);
   assert.equal(impactText(undefined, true), null);
 });
+
+test('uma recomendação nunca pesa mais que o requisito que ela também cumpre (notas da seção 5 da ABNT NBR 17225)', async () => {
+  const { NBR17225_RECOMMENDATION_SATISFIES } = await import('../normative/nbr17225-fidelity-fixture.js');
+  const { NBR17225_ITEMS } = await import('../../src/core/normative/nbr17225.js');
+  const byId = new Map(NBR17225_ITEMS.map(item => [item.id, item]));
+  const rank = { minor: 1, moderate: 2, serious: 3, critical: 4 };
+  for (const [recommendationId, requirementIds] of Object.entries(NBR17225_RECOMMENDATION_SATISFIES)) {
+    for (const requirementId of requirementIds) {
+      const strongestRequirement = Math.max(...byId.get(requirementId).ruleIds.map(ruleId => rank[coreRuleImpact(ruleId)]));
+      for (const ruleId of byId.get(recommendationId).ruleIds) {
+        assert.ok(rank[coreRuleImpact(ruleId)] <= strongestRequirement, `${recommendationId} (${ruleId}) > ${requirementId}`);
+      }
+    }
+  }
+});
