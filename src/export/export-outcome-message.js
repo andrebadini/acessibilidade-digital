@@ -7,7 +7,7 @@ const FORMAT_ORDER = Object.freeze(['html', 'pdf', 'csv', 'json']);
 const FORMAT_LABELS = Object.freeze({ html: 'HTML', pdf: 'PDF', csv: 'CSV', json: 'JSON' });
 const FAILURE_REASONS = Object.freeze({
   ARTIFACT_BYTES_INVALID: 'o conteúdo do arquivo não pôde ser lido',
-  ARTIFACT_HASH_FAILED: 'a integridade do arquivo não pôde ser verificada',
+  ARTIFACT_HASH_FAILED: 'o arquivo preparado não pôde ser conferido',
   ARTIFACT_BLOB_FAILED: 'o arquivo não pôde ser preparado',
   DOWNLOAD_START_TIMEOUT: 'o download não começou a tempo',
   DOWNLOAD_START_FAILED: 'o navegador não conseguiu iniciar o download',
