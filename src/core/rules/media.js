@@ -250,10 +250,17 @@ function mediaReview(snapshot, ruleId) {
   });
 }
 
+const UNMEASURED_MOVEMENT = 'Observe a página por alguns segundos e verifique se há carrossel, letreiro, GIF animado ou vídeo em movimento por mais de 5 segundos; se houver, confirme que existe controle para pausar, parar ou ocultar.';
+
 function animationControl(snapshot) {
   return mediaResult(snapshot, ({ nodes }) => {
     const candidates = nodes.filter(node => !isHidden(node) && Array.isArray(node?.animations) && node.animations.length > 0);
-    if (candidates.length === 0) return result('inapplicable', 'Não há animação CSS observada.');
+    // A coleta só enxerga animações CSS e da Web Animations API em curso no instante da coleta.
+    // Carrossel movido por script, GIF animado e vídeo de fundo não aparecem aqui, e o item 5.15.1
+    // trata de todo conteúdo em movimento: não ver animação CSS não aprova nem dispensa o item.
+    if (candidates.length === 0) return result('cantTell', 'Nenhuma animação CSS foi observada; movimento feito por script, GIF animado ou vídeo não é medido automaticamente.', [], [
+      UNMEASURED_MOVEMENT
+    ]);
     const failures = [];
     let incomplete = false;
     for (const node of candidates) {
@@ -290,7 +297,9 @@ function animationControl(snapshot) {
     if (incomplete) return result('cantTell', 'Duração, repetição ou essencialidade da animação não foi determinada.', [], [
       'Colete duração, repetição, controle disponível e essencialidade de cada animação.'
     ]);
-    return result('passed', 'As animações observadas são breves, essenciais ou controláveis.');
+    return result('cantTell', 'As animações CSS observadas são breves, essenciais ou controláveis; movimento feito por script, GIF animado ou vídeo não é medido automaticamente.', [], [
+      UNMEASURED_MOVEMENT
+    ]);
   });
 }
 

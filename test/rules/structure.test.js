@@ -516,3 +516,24 @@ test('a ordem de cabeçalhos é avaliada dentro de cada documento', async () => 
   assert.equal(skipped.outcome, 'failed');
   assert.deepEqual(skipped.targets.map(item => item.nodeId), ['fh5']);
 });
+
+test('papéis que ARIA in HTML permite em aside e nav não são acusados como região inválida', async () => {
+  const value = snapshot([
+    record('nota1', 'aside', { attributes: { role: 'note' } }),
+    record('nota2', 'aside', { attributes: { role: 'note' } }),
+    record('busca', 'aside', { attributes: { role: 'search' }, accessibleName: 'Buscar' }),
+    record('menu', 'nav', { attributes: { role: 'menubar' } })
+  ]);
+  const semantics = await evaluate('landmark-semantics', value);
+  assert.equal(semantics.outcome, 'passed');
+  assert.deepEqual(semantics.targets, []);
+  // As duas notas não são regiões: não há "nome repetido de região" a cobrar delas.
+  assert.equal((await evaluate('landmark-unique-names', value)).outcome, 'passed');
+  // Papel não permitido continua falha.
+  const invalid = await evaluate('landmark-semantics', snapshot([
+    record('nav', 'nav', { attributes: { role: 'button' } }),
+    record('main', 'main', { attributes: { role: 'region' } })
+  ]));
+  assert.equal(invalid.outcome, 'failed');
+  assert.deepEqual(invalid.targets.map(item => item.nodeId), ['nav', 'main']);
+});

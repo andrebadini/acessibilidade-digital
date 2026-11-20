@@ -176,15 +176,17 @@ test('transcript, audio description, sign language and live equivalents expose r
 });
 
 test('CSS animation duration and control are objective only with explicit essentiality', async () => {
+  // Animação CSS breve ou controlável não aprova o item 5.15.1: movimento por script, GIF ou vídeo não
+  // é medido. A falha observada continua falha; o resto fica em revisão.
   const animated = animation => snapshot([record('box', 'div', { animations: [animation] })]);
   const noControl = { hasPauseControl: false, hasStopControl: false, hasHideControl: false };
   assert.equal((await evaluate('animation-control', animated({ durationSeconds: 5.01, iterationCount: 1, ...noControl, essentiality: 'non-essential' }))).outcome, 'failed');
-  assert.equal((await evaluate('animation-control', animated({ durationSeconds: 5, iterationCount: 1, ...noControl, essentiality: 'non-essential' }))).outcome, 'passed');
+  assert.equal((await evaluate('animation-control', animated({ durationSeconds: 5, iterationCount: 1, ...noControl, essentiality: 'non-essential' }))).outcome, 'cantTell');
   assert.equal((await evaluate('animation-control', animated({ durationSeconds: 6, iterationCount: 1, ...noControl, essentiality: 'non-essential' }))).outcome, 'failed');
   assert.equal((await evaluate('animation-control', animated({ durationSeconds: 5, iterationCount: Infinity, ...noControl, essentiality: 'non-essential' }))).outcome, 'failed');
-  assert.equal((await evaluate('animation-control', animated({ durationSeconds: 6, iterationCount: 2, hasPauseControl: false, hasStopControl: true, hasHideControl: false, essentiality: 'non-essential' }))).outcome, 'passed');
-  assert.equal((await evaluate('animation-control', animated({ durationSeconds: 6, iterationCount: 2, hasPauseControl: false, hasStopControl: true, hasHideControl: false }))).outcome, 'passed');
-  assert.equal((await evaluate('animation-control', animated({ durationSeconds: 6, iterationCount: 2, hasPauseControl: false, hasStopControl: false, hasHideControl: true, essentiality: 'non-essential' }))).outcome, 'passed');
+  assert.equal((await evaluate('animation-control', animated({ durationSeconds: 6, iterationCount: 2, hasPauseControl: false, hasStopControl: true, hasHideControl: false, essentiality: 'non-essential' }))).outcome, 'cantTell');
+  assert.equal((await evaluate('animation-control', animated({ durationSeconds: 6, iterationCount: 2, hasPauseControl: false, hasStopControl: true, hasHideControl: false }))).outcome, 'cantTell');
+  assert.equal((await evaluate('animation-control', animated({ durationSeconds: 6, iterationCount: 2, hasPauseControl: false, hasStopControl: false, hasHideControl: true, essentiality: 'non-essential' }))).outcome, 'cantTell');
   assert.equal((await evaluate('animation-control', animated({ durationSeconds: 10, iterationCount: 1, ...noControl, essentiality: 'unknown' }))).outcome, 'cantTell');
   assert.equal((await evaluate('animation-control', animated({ durationSeconds: 10, iterationCount: 1, hasPauseControl: false, essentiality: 'non-essential' }))).outcome, 'cantTell');
   for (const animation of [
@@ -245,7 +247,7 @@ test('updating content over five seconds needs explicit control and essentiality
 // 1.2.0 — "não aplicável" só quando a ausência foi medida.
 
 test('sem sonda de interação nem de atualização, a ausência observada não vira "não aplicável"', async () => {
-  for (const ruleId of ['interaction-animation', 'updating-content-control']) {
+  for (const ruleId of ['interaction-animation', 'updating-content-control', 'animation-control']) {
     const result = await evaluate(ruleId, snapshot([record('p', 'p', { text: 'Conteúdo estático' })]));
     assert.equal(result.outcome, 'cantTell', ruleId);
     assert.deepEqual(result.targets, []);

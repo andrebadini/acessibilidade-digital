@@ -306,9 +306,31 @@ const LANDMARK_ROLES = new Set([
   'banner', 'complementary', 'contentinfo', 'form', 'main', 'navigation', 'region', 'search'
 ]);
 
+// Papéis que a especificação ARIA in HTML permite no lugar do papel nativo. Com eles o elemento deixa
+// de ser aquela região: `<aside role="note">` é nota, `<nav role="menubar">` é barra de menu. Acusar
+// "semântica de região inválida" (ou nome repetido de região) nesses casos era falso positivo.
+// `main` não admite troca de papel.
+const PERMITTED_LANDMARK_OVERRIDES = Object.freeze({
+  nav: new Set(['doc-index', 'doc-pagelist', 'doc-toc', 'menu', 'menubar', 'none', 'presentation', 'tablist']),
+  aside: new Set(['doc-dedication', 'doc-example', 'doc-footnote', 'doc-glossary', 'doc-pullquote', 'doc-tip',
+    'feature', 'none', 'note', 'presentation', 'region', 'search']),
+  main: new Set()
+});
+
+function permittedOverride(node) {
+  return PERMITTED_LANDMARK_OVERRIDES[tagOf(node)]?.has(roleOf(node)) === true;
+}
+
 function landmarks(nodes) {
-  return nodes.filter(node => !isHidden(node) &&
-    (Object.hasOwn(NATIVE_LANDMARKS, tagOf(node)) || LANDMARK_ROLES.has(roleOf(node))));
+  return nodes.filter(node => {
+    if (isHidden(node)) return false;
+    const role = roleOf(node);
+    if (LANDMARK_ROLES.has(role)) return true;
+    if (!Object.hasOwn(NATIVE_LANDMARKS, tagOf(node))) return false;
+    // Região nativa sem papel observado, ou com papel que a especificação não permite: continua
+    // candidata (a semântica é verificada). Com papel permitido que não é de região, deixou de ser região.
+    return !role || !permittedOverride(node);
+  });
 }
 
 function landmarkSemantics(snapshot) {
@@ -321,7 +343,7 @@ function landmarkSemantics(snapshot) {
       const expected = NATIVE_LANDMARKS[tagOf(node)];
       const role = roleOf(node);
       if (!role) incomplete = true;
-      else if ((expected && role !== expected) || !LANDMARK_ROLES.has(role)) {
+      else if ((expected && role !== expected && !permittedOverride(node)) || !LANDMARK_ROLES.has(role)) {
         failures.push(target(node, 'Exponha esta região com a função semântica correspondente.', {
           reason: 'invalid-landmark-semantics'
         }));
