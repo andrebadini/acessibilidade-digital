@@ -4833,3 +4833,116 @@ test('a page with more occurrences than the thumbnail budget keeps every occurre
   assert.ok(withPixels.every(artifact => /^[a-f0-9]{64}$/u.test(artifact.binarySha256 ?? '')),
     `a miniatura guardada precisa levar o SHA-256 do arquivo: ${JSON.stringify(withPixels.slice(0, 2).map(artifact => Object.keys(artifact)))}`);
 });
+
+// --- robustez 1.2.0: limpeza da sessão de depuração e da área de renderização em todos os caminhos ------
+
+function attachedRun(adapter, auditId, { signal, mode = 'full-evidence' } = {}) {
+  const policy = createCapturePolicyV1({ mode, includeQuery: false });
+  adapter.probeDocumentIdentity = async tabId => ({ tabId, windowId: 9, documentId: 'document-a', urlSessionDigest: TEST_DIGEST });
+  return runAttachedAuditExecution({
+    auditId, sessionCapabilityId: 'S'.repeat(22),
+    target: { kind: 'attached', tabId: 42, windowId: 9, documentId: 'document-a', initialUrlEvidence: TEST_EVIDENCE_URL, initialUrlSessionDigest: TEST_DIGEST },
+    capturePolicy: policy, privacyGate: attachedPixelGate(policy, [], { auditId }),
+    chromeAdapter: adapter, modelNow: clock, expectedExtensionId: TEST_EXTENSION_ID,
+    ...(signal ? { signal } : {}),
+    onCheckpoint: async () => {}, persistAuditModel: async () => {},
+  });
+}
+
+/** Página que rola (conteúdo mais alto que a área visível), com os comandos de emulação registrados. */
+function emulationTrackingAdapter(options = {}) {
+  const page = rawPage();
+  page.layoutMetrics = {
+    cssContentSize: { width: 800, height: 1200 },
+    cssLayoutViewport: { clientWidth: 800, clientHeight: 600 },
+    cssVisualViewport: { clientWidth: 800, clientHeight: 600 },
+  };
+  const emulation = [];
+  const adapter = fakeAdapter({
+    page, trackCaptureCalls: true,
+    composeMap: async input => createAnnotationMapFixture({ sourceEvidenceId: input.fullPageEvidence.evidenceId }),
+    ...options,
+  });
+  const original = adapter.connectCdp;
+  adapter.connectCdp = async (...args) => {
+    const cdp = await original(...args);
+    return { ...cdp, async command(method, params, ...rest) {
+      if (method.startsWith('Emulation.')) emulation.push(method);
+      return cdp.command(method, params, ...rest);
+    } };
+  };
+  return { adapter, emulation };
+}
+
+test('cancelamento durante o anexo do depurador ainda desanexa a sessão na página da pessoa', async () => {
+  const controller = new AbortController();
+  const adapter = fakeAdapter({
+    trackCaptureCalls: true,
+    composeMap: async input => createAnnotationMapFixture({ sourceEvidenceId: input.fullPageEvidence.evidenceId }),
+  });
+  const original = adapter.connectCdp;
+  adapter.connectCdp = async (...args) => {
+    const cdp = await original(...args);
+    // O anexo concluiu, mas a pessoa cancelou enquanto ele estava em curso.
+    controller.abort(new DOMException('cancelada', 'AbortError'));
+    return cdp;
+  };
+  await attachedRun(adapter, 'audit-abort-during-attach', { signal: controller.signal });
+  assert.equal(adapter.counts.disconnects, 1, 'o depurador anexado não pode ficar sem dono');
+  assert.equal(adapter.counts.removals, 0, 'a aba da pessoa nunca é fechada');
+});
+
+test('coleta que falha na página da pessoa não tira a captura integral nem alarga o leiaute', async () => {
+  const adapter = fakeAdapter({
+    trackCaptureCalls: true, collectFailure: true,
+    composeMap: async input => createAnnotationMapFixture({ sourceEvidenceId: input.fullPageEvidence.evidenceId }),
+  });
+  const result = await attachedRun(adapter, 'audit-attached-collection-fails');
+  assert.equal(result.state, 'revoked');
+  assert.equal(adapter.counts.screenshots, 0, 'nenhum pixel para uma auditoria que já fracassou');
+  assert.equal(adapter.counts.fullPageCalls, 0);
+  assert.equal(adapter.counts.widenings, 0);
+  assert.equal(adapter.counts.disconnects, 1);
+  assert.equal(result.model, null);
+  const disposable = fakeAdapter({ trackCaptureCalls: true, collectFailure: true });
+  const model = await runAudit({ url: 'https://example.test/', chromeAdapter: disposable, now: clock, idFactory: () => 'audit-disposable-collection-fails' });
+  assert.equal(model.session.status, 'failed');
+  assert.equal(disposable.counts.screenshots, 0);
+  assert.equal(model.session.diagnostics.some(entry => entry.code === 'FULL_PAGE_CAPTURE_FAILED'), false,
+    'a falha é da coleta: não se acusa uma captura que nem foi tentada');
+});
+
+test('cancelamento depois da captura integral repõe a área de renderização antes do desanexo', async () => {
+  const controller = new AbortController();
+  const { adapter, emulation } = emulationTrackingAdapter({
+    afterSnippet: () => controller.abort(new DOMException('cancelada', 'AbortError')),
+  });
+  await attachedRun(adapter, 'audit-abort-after-capture', { signal: controller.signal });
+  assert.ok(adapter.counts.screenshots >= 1, 'a captura aconteceu antes do cancelamento');
+  assert.deepEqual(emulation, ['Emulation.setDeviceMetricsOverride', 'Emulation.clearDeviceMetricsOverride'],
+    'a página da pessoa não pode ficar mais larga e sem barra de rolagem');
+  const lastEmulation = adapter.events.lastIndexOf('disconnect');
+  assert.ok(lastEmulation >= 0);
+  assert.equal(adapter.counts.disconnects, 1);
+});
+
+test('auditoria concluída repõe a área de renderização uma vez só', async () => {
+  const { adapter, emulation } = emulationTrackingAdapter();
+  const result = await attachedRun(adapter, 'audit-restore-once');
+  assert.equal(result.state, 'model');
+  assert.deepEqual(emulation, ['Emulation.setDeviceMetricsOverride', 'Emulation.clearDeviceMetricsOverride']);
+});
+
+test('aba descartável cancelada depois da captura é fechada sem reposição inútil', async () => {
+  const controller = new AbortController();
+  const { adapter, emulation } = emulationTrackingAdapter({
+    afterSnippet: () => controller.abort(new DOMException('cancelada', 'AbortError')),
+  });
+  const model = await runAudit({
+    url: 'https://example.test/', chromeAdapter: adapter,
+    now: clock, idFactory: () => 'audit-disposable-abort', signal: controller.signal,
+  });
+  assert.equal(model.session.status, 'cancelled');
+  assert.deepEqual(emulation, []);
+  assert.equal(adapter.counts.removals, 1);
+});

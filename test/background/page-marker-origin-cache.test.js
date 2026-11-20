@@ -171,3 +171,55 @@ test('new factory has no recovery or shared state from an earlier instance', () 
   assert.equal(second.clearTab(17), 0);
   assert.ok(first.get('audit-one'));
 });
+
+function memorySession() {
+  const values = new Map();
+  return {
+    values,
+    async get(key) { return values.has(key) ? { [key]: structuredClone(values.get(key)) } : {}; },
+    async set(rows) { for (const [key, value] of Object.entries(rows)) values.set(key, structuredClone(value)); },
+  };
+}
+
+test('procedência sobrevive ao worker dormir: um cache novo recupera o que foi gravado em storage.session', async () => {
+  const sessionArea = memorySession();
+  let time = EPOCH;
+  const first = createPageMarkerOriginCache({ now: () => time, sessionArea });
+  assert.equal(first.register(origin()), true);
+  assert.equal(first.register(origin({ auditId: 'audit-other', tabId: 18 })), true);
+  await first.flush();
+
+  // Worker reiniciado: memória vazia até a recuperação.
+  const revived = createPageMarkerOriginCache({ now: () => time, sessionArea });
+  assert.equal(revived.get('audit-one'), null);
+  assert.equal(await revived.hydrate(), 2);
+  assert.deepEqual(revived.get('audit-one'), origin());
+
+  // Limpezas também ficam gravadas: a auditoria apagada não volta num próximo reinício.
+  assert.equal(revived.clearAudit('audit-one'), true);
+  await revived.flush();
+  const third = createPageMarkerOriginCache({ now: () => time, sessionArea });
+  assert.equal(await third.hydrate(), 1);
+  assert.equal(third.get('audit-one'), null);
+  assert.equal(third.get('audit-other').tabId, 18);
+
+  // Procedência vencida nunca é recuperada.
+  time = EPOCH + 1_800_000;
+  const late = createPageMarkerOriginCache({ now: () => time, sessionArea });
+  assert.equal(await late.hydrate(), 0);
+  assert.deepEqual(JSON.stringify([...sessionArea.values.values()]).includes('https://'), false,
+    'só identidades opacas são gravadas, nunca o endereço');
+});
+
+test('gravação ilegível ou falha do armazenamento não quebra o cache', async () => {
+  const broken = { async get() { throw new Error('private'); }, async set() { throw new Error('private'); } };
+  const store = createPageMarkerOriginCache({ now: () => EPOCH, sessionArea: broken });
+  assert.equal(await store.hydrate(), 0);
+  assert.equal(store.register(origin()), true);
+  await store.flush();
+  assert.deepEqual(store.get('audit-one'), origin());
+  const hostile = memorySession();
+  hostile.values.set('audita:page-marker-origin:v1', [{ ...origin(), rawUrl: 'https://private.test/' }, 'x', null]);
+  const guarded = createPageMarkerOriginCache({ now: () => EPOCH, sessionArea: hostile });
+  assert.equal(await guarded.hydrate(), 0);
+});

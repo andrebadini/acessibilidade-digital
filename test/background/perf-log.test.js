@@ -108,3 +108,14 @@ test('a segunda leitura do registro devolve o mesmo conteúdo e o perfil não co
       'o despejo é idempotente: o perfil acumulado não pode ser somado de novo a cada leitura');
   });
 });
+
+test('o invólucro de medição repassa as opções do comando (prazo) sem mudá-las', async () => {
+  await withPerf(true, async () => {
+    const received = [];
+    const cdp = { async command(...args) { received.push(args); return {}; } };
+    const wrapped = perfWrapCdp(cdp, 'auditoria');
+    await wrapped.command('DOMSnapshot.captureSnapshot', { computedStyles: [] }, { timeoutMs: 45_000 });
+    assert.deepEqual(received, [['DOMSnapshot.captureSnapshot', { computedStyles: [] }, { timeoutMs: 45_000 }]],
+      'com a medição ligada o prazo longo do instantâneo não pode cair para o padrão');
+  });
+});

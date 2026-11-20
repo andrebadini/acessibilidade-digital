@@ -1367,8 +1367,13 @@ async function buildDefaultRuntime(chromeApi, options) {
   const epochNow = options.epochNow ?? Date.now;
   let pageMarkerOriginCache = null;
   try {
-    pageMarkerOriginCache = (options.pageMarkerOriginCacheFactory ?? createPageMarkerOriginCache)({ now: epochNow });
+    pageMarkerOriginCache = (options.pageMarkerOriginCacheFactory ?? createPageMarkerOriginCache)({ now: epochNow, sessionArea });
   } catch { /* Optional presentation provenance must not prevent an audit. */ }
+  // Procedências gravadas antes de o worker dormir: sem elas, os sinais de uma auditoria concluída
+  // ficavam indisponíveis depois de um tempo com o painel fechado.
+  try {
+    if (typeof pageMarkerOriginCache?.hydrate === 'function') await pageMarkerOriginCache.hydrate();
+  } catch { /* opcional: segue como antes, só com o que a memória tiver */ }
   let pageMarkersCleanupController = createUnavailablePageMarkersController(pageMarkerOriginCache);
   const modelNow = options.modelNow ?? (() => new Date().toISOString());
   const bytes = options.randomBytes ?? randomBytes;

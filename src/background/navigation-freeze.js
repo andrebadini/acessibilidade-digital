@@ -98,6 +98,12 @@ export function createNavigationFreeze({ chromeApi, cdp, tabId } = {}) {
       } catch (error) {
         listening = false;
         try { removeListener(listener); } catch { /* o erro de origem é o que importa */ }
+        // Prazo estourado não quer dizer recusa: o navegador pode aplicar o `Fetch.enable` depois. Sem
+        // ouvinte, os pedidos de documento ficariam pausados sem resposta até o desanexo — que, na página
+        // da pessoa, só acontece no fim do relatório. Desligar por garantia não custa nada.
+        if (error?.name === 'TimeoutError') {
+          try { await command('Fetch.disable', {}); } catch { /* best-effort */ }
+        }
         throw error;
       }
     },
