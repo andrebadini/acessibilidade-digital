@@ -26,6 +26,10 @@ const TRUNCATED_LIMITATION = 'Os resultados axe excederam limites locais de segu
 const PROVENANCE_LIMITATION = 'A proveniência do resultado axe não corresponde ao pacote verificado; nenhum achado foi publicado.';
 const DIAGNOSTIC_CODE_SET = new Set(AXE_DIAGNOSTIC_CODES);
 const MAX_NORMALIZED_OCCURRENCES = 256;
+// Mesmo texto que a normalização usa para achado sem vínculo curado. Antes a constante era citada sem
+// existir: o caminho hoje é inalcançável (regra sem vínculo é rejeitada antes), mas viraria
+// ReferenceError e derrubaria a validação inteira no dia em que deixasse de ser.
+const UNMAPPED_RATIONALE = 'Achado suplementar do axe-core sem vínculo curado com item ABNT.';
 
 function own(value, key) {
   try {

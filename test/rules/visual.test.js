@@ -540,3 +540,13 @@ test('texto de componente com aria-disabled fica em revisão, sem ser acusado ne
   ]));
   assert.equal(active.outcome, 'failed');
 });
+
+test('texto dentro de SVG não é medido pela cor CSS: fica em revisão', async () => {
+  const low = { foreground: 'rgb(255, 255, 255)', background: 'rgb(255, 255, 255)', fontSizePx: 12, fontWeight: '400', reliable: true };
+  const result = await evaluate('text-contrast-minimum', snapshot([
+    record('grafico', 'svg', { children: ['rotulo'] }),
+    record('rotulo', 'text', { parentId: 'grafico', text: '42%', contrast: low })
+  ]));
+  assert.equal(result.outcome, 'cantTell');
+  assert.deepEqual(result.targets, []);
+});

@@ -82,6 +82,12 @@ function textContrast(snapshot, enhanced) {
         incomplete = true;
         continue;
       }
+      // Texto de SVG é pintado com `fill`/`stroke`, não com `color`, e o fundo dele não é o
+      // `background-color` do elemento: a medição por estilo não vale ali.
+      if (insideSvg(node, index)) {
+        incomplete = true;
+        continue;
+      }
       if (uncertainComposition(observation)) {
         incomplete = true;
         continue;
@@ -105,6 +111,10 @@ function textContrast(snapshot, enhanced) {
     ]);
     return result('passed', 'Todo o texto aplicável atende ao limite de contraste observado.');
   });
+}
+
+function insideSvg(node, index) {
+  return [node, ...ancestorNodes(node, index).ancestors].some(current => tagOf(current) === 'svg');
 }
 
 function ariaInactiveText(node, index) {
