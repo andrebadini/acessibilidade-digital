@@ -57,10 +57,9 @@ test('quatro constatações na mesma página e instante: um parágrafo só, com 
   assert.equal(text.includes('(2) '), false, 'o texto repetido não vira uma segunda ocorrência');
   assert.equal((text.match(/verificação automática da ferramenta Audita Acessibilidade/gu) ?? []).length, 1);
   assert.equal(text.includes('(1) '), false, 'com uma só constatação repetida, não há numeração');
-  assert.match(text, /: em relação ao bloco com o texto “Saúde Consultas e vacinas”, ao bloco com o texto “Educação Matrículas e escolas”, ao bloco com o texto “Tributos IPTU e certidões” e ao bloco com o texto “Ouvidoria Reclamações e sugestões”, a verificação automática registrou falha neste requisito \(verificação automática da ferramenta Audita Acessibilidade\)\. Evidência:/u);
-  // A captura da página inteira é a mesma para todos: aparece uma vez, no singular.
-  assert.equal(text.endsWith('Evidência: ev-full (SHA-256 24d69243a1bdd799…).'), true);
-  assert.equal((text.match(/ev-full/gu) ?? []).length, 1);
+  assert.match(text, /: em relação ao bloco com o texto “Saúde Consultas e vacinas”, ao bloco com o texto “Educação Matrículas e escolas”, ao bloco com o texto “Tributos IPTU e certidões” e ao bloco com o texto “Ouvidoria Reclamações e sugestões”, a verificação automática registrou falha neste requisito \(verificação automática da ferramenta Audita Acessibilidade\)\.$/u);
+  // 1.2.0: o texto para citação não carrega IDs internos nem impressões digitais das evidências.
+  assert.doesNotMatch(text, /ev-full|SHA-256|Evidência/u);
 });
 
 test('páginas diferentes: cada ocorrência leva a sua página e o seu instante', () => {
@@ -92,7 +91,7 @@ test('elementos com o mesmo nome não somem: o nome aparece uma vez, com a quant
   assert.match(text, /foram constatadas 3 ocorrências/u);
   assert.equal((text.match(/ao botão sem nome/gu) ?? []).length, 1, 'o mesmo nome não se repete na frase');
   assert.match(text, /em relação ao botão sem nome \(3 elementos\), o elemento não tem nome que o leitor de tela possa anunciar \(verificação automática da ferramenta Audita Acessibilidade\)\./u);
-  assert.equal(text.endsWith('Evidências: ev-1; ev-2; ev-3.'), true, 'a evidência de cada elemento continua citada');
+  assert.doesNotMatch(text, /ev-1|ev-2|ev-3|Evidências/u, 'os IDs internos ficam no JSON');
 });
 
 test('revisão humana e verificação automática no mesmo parágrafo, com o texto de cada uma', () => {
@@ -103,17 +102,21 @@ test('revisão humana e verificação automática no mesmo parágrafo, com o tex
   ] });
   assert.match(text, /foram constatadas 3 ocorrências/u);
   assert.match(text, /\(2\) em revisão humana registrada por Pessoa revisora em 15\/10\/2026, 12:40:00 \(America\/Cuiaba, UTC−04:00\), a constatação “Os cartões de serviço abrem menus só quando o mouse passa por cima\.”, no elemento bloco com o texto “Serviços”/u);
-  assert.match(text, /\(3\) em revisão humana registrada por Pessoa revisora em 15\/10\/2026, 12:40:00 \(America\/Cuiaba, UTC−04:00\), a constatação “Duas áreas ficaram sem caixa numerada\.”\. Evidências:/u);
+  assert.match(text, /\(3\) em revisão humana registrada por Pessoa revisora em 15\/10\/2026, 12:40:00 \(America\/Cuiaba, UTC−04:00\), a constatação “Duas áreas ficaram sem caixa numerada\.”\.$/u);
   assert.equal(text.includes('a constatação “Duas áreas ficaram sem caixa numerada.”, no elemento'), false);
 });
 
-test('as evidências aparecem uma vez só, sem repetir referências iguais e na ordem em que surgem', () => {
+test('o texto para citação não cita evidências por ID nem por impressão digital, mesmo quando a constatação as traz', () => {
   const text = consolidatedCitationParagraph({ item: ITEM, findings: [
     automatic('ao bloco com o texto “Saúde”', { evidence: ['ev-full (SHA-256 24d…)'] }),
     automatic('ao link “Agendar consulta”', { text: 'Texto diferente.', evidence: ['ev-second (SHA-256 bb…)', 'ev-full (SHA-256 24d…)'] }),
   ] });
-  assert.equal(text.endsWith('Evidências: ev-full (SHA-256 24d…); ev-second (SHA-256 bb…).'), true);
-  assert.equal((text.match(/ev-full/gu) ?? []).length, 1);
+  assert.doesNotMatch(text, /ev-full|ev-second|SHA-256|Evidência/u);
+  assert.match(text, /\(2\) em relação ao link “Agendar consulta”, texto diferente \(verificação automática da ferramenta Audita Acessibilidade\)\.$/u);
+  const board = buildFindingsBoard(SAMPLE_AUDIT);
+  const finding = board.groups.notMet.find(value => value.itemId === '5.1.1').findings[0];
+  assert.doesNotMatch(finding.citation, /SHA-256|ev-control|ev-full|Evidência/u);
+  assert.deepEqual(finding.evidence, finding.evidenceIds, 'as referências continuam nos dados do quadro, sem impressão digital');
 });
 
 test('uma constatação só continua com o texto de citationParagraph, sem passar pela consolidação', () => {

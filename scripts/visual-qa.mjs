@@ -1482,6 +1482,7 @@ async function captureReport({ launch, panel, page, directory, attempt, shot }) 
   if (!ready.ok) return report;
   // As imagens de evidência são data-URLs; esperar a decodificação evita capturar um quadro vazio.
   await sleep(1_200);
+  if (process.env.AUDITA_QA_DUMP_VIEW === '1') await dumpReportViewInput(target, directory, attempt);
 
   // O grupo "Baixar relatório" precisa caber e continuar legível: quatro botões com descrição
   // curta, sem depender de uma única ação que baixe tudo. A captura recortada mostra o grupo e,
@@ -1827,6 +1828,35 @@ function countPdfImages(bytes) {
     }
   }
   return { streams, images };
+}
+
+/**
+ * Só com `AUDITA_QA_DUMP_VIEW=1`: grava `report-view-input.json` (modelo guardado, resumo completo,
+ * revisão e hash) — exatamente a entrada de `buildReportView` que a exportação usa. Permite redesenhar
+ * e medir o relatório fora do navegador, sem refazer a auditoria. O texto sai em fatias porque o quadro
+ * do CDP não aguenta um modelo com centenas de capturas de uma vez.
+ */
+async function dumpReportViewInput(target, directory, attempt) {
+  await attempt('gravar-entrada-da-visao', async () => {
+    const auditId = await evaluate(target, `new URLSearchParams(location.search).get('auditId')`);
+    const length = await evaluate(target, `(async () => {
+      const { createAuditStore } = await import('/src/storage/audit-store.js');
+      const { buildCompleteReportSummary } = await import('/src/panel/panel-summary.js');
+      const { createInstalledCoreRuleInventory } = await import('/src/core/rules/core-rule-inventory.js');
+      const store = createAuditStore();
+      const revision = await store.getReportRevision(new URLSearchParams(location.search).get('auditId'));
+      const summary = await buildCompleteReportSummary({ model: revision.model, executionCheckpoint: revision.checkpoint,
+        inventory: await createInstalledCoreRuleInventory() });
+      globalThis.__auditaViewDump = JSON.stringify({ model: revision.model, summary, modelRevision: revision.modelRevision, modelHash: revision.modelHash });
+      return globalThis.__auditaViewDump.length;
+    })()`, { awaitPromise: true });
+    const chunks = [];
+    for (let offset = 0; offset < length; offset += 4_000_000) {
+      chunks.push(await evaluate(target, `globalThis.__auditaViewDump.slice(${offset}, ${offset + 4_000_000})`));
+    }
+    await writeFile(join(directory, 'report-view-input.json'), chunks.join(''));
+    return { auditId, length };
+  });
 }
 
 async function readAuditId(panel) {

@@ -6,7 +6,9 @@ import { isAuditIntegrityVerified } from './integrity.js';
 import { createExportDeliveryIdentityV1 } from '../../export/export-formats.js';
 
 // v3 (revisão leiga): colunas da revisão humana e base consumerista restrita a requisitos.
-export const OCCURRENCE_CSV_VERSION = 'audita-occurrences-v3';
+// v4 (1.2.0): sem colunas de impressão digital (hash das evidências, do modelo e do manifesto); o JSON
+// técnico continua com elas.
+export const OCCURRENCE_CSV_VERSION = 'audita-occurrences-v4';
 export const OCCURRENCE_CSV_COLUMNS = Object.freeze([
   'csv_schema_version', 'audit_id', 'occurrence_id', 'page_id', 'page_url',
   'observed_at', 'outcome', 'classification', 'impact', 'confidence',
@@ -14,8 +16,7 @@ export const OCCURRENCE_CSV_COLUMNS = Object.freeze([
   'item_wcag_refs', 'source_wcag_refs', 'tested_wcag_refs', 'wcag_refs',
   'section_508_refs', 'title', 'description', 'selector',
   'frame_path', 'accessible_preview', 'accessible_preview_source',
-  'evidence_refs', 'consumer_basis_ref', 'evidence_hashes',
-  'canonical_model_hash', 'evidence_manifest_hash',
+  'evidence_refs', 'consumer_basis_ref',
   'review_answer', 'review_decided_at', 'reviewed_item_outcome', 'review_note',
 ]);
 
@@ -67,7 +68,7 @@ export function renderOccurrenceCsv(input, options = {}) {
   const columns = deliveryIdentity === null ? OCCURRENCE_CSV_COLUMNS : [
     ...OCCURRENCE_CSV_COLUMNS,
     'export_delivery_identity_type', 'export_delivery_audit_id', 'export_delivery_model_revision',
-    'export_delivery_model_hash', 'export_delivery_attempt_id',
+    'export_delivery_attempt_id',
   ];
   const records = [serializeRecord(columns)];
   let byteLength = ENCODER.encode(`\uFEFF${records[0]}\r\n`).byteLength;
@@ -86,6 +87,9 @@ export function renderOccurrenceCsv(input, options = {}) {
       evidence.nodeId === occurrence.target.nodeId && evidence.selector)
       ?? referencedEvidence.find(evidence => evidence.selector);
     const source = trustedOccurrenceSource(occurrence, model.versions.rules);
+    // Cada evidência citada continua tendo de ser íntegra (ID e hash válidos) para a linha existir, mas o
+    // hash não vira coluna.
+    assertVerifiedEvidence(occurrence.evidenceRefs, referencedEvidence);
     const values = [
       OCCURRENCE_CSV_VERSION,
       strictToken(model.auditId),
@@ -118,14 +122,11 @@ export function renderOccurrenceCsv(input, options = {}) {
       // A base consumerista só acompanha requisitos, como no painel e no relatório: recomendação não
       // atendida não demonstra, isoladamente, descumprimento do mínimo (ABNT NBR 17225:2025, seção 4).
       consumerBasisCell(occurrence, decisionByOccurrence.get(occurrence.occurrenceId)),
-      verifiedEvidenceHashList(occurrence.evidenceRefs, referencedEvidence),
-      strictSha256(model.integrity?.canonicalModelHash),
-      strictSha256(model.integrity?.evidenceManifestHash),
       ...reviewColumns(decisionByOccurrence.get(occurrence.occurrenceId), itemById.get(occurrence.itemId)),
     ];
     const record = serializeRecord(deliveryIdentity === null ? values : [...values,
       'ExportDeliveryIdentityV1', deliveryIdentity.auditId, String(deliveryIdentity.modelRevision),
-      deliveryIdentity.modelHash, deliveryIdentity.attemptId,
+      deliveryIdentity.attemptId,
     ]);
     byteLength += ENCODER.encode(`${record}\r\n`).byteLength;
     if (byteLength > MAX_CSV_BYTES) throw new RangeError('O CSV excede o limite seguro de tamanho.');
@@ -246,21 +247,16 @@ function projectedDetail(value) {
   return value === null || value === undefined || value === '' ? '' : DETAIL_MARKER;
 }
 
-function verifiedEvidenceHashList(evidenceRefs, evidence) {
+function assertVerifiedEvidence(evidenceRefs, evidence) {
   assertProjectableList(evidenceRefs);
   if (!Array.isArray(evidence) || evidenceRefs.length !== evidence.length) {
     throw new TypeError('Evidências do CSV não correspondem às referências projetadas.');
   }
-  const pairs = [];
   for (let index = 0; index < evidenceRefs.length; index += 1) {
-    const evidenceId = strictToken(evidenceRefs[index]);
-    const hash = strictSha256(evidence[index]?.hash);
-    if (!evidenceId || !hash) {
+    if (!strictToken(evidenceRefs[index]) || !strictSha256(evidence[index]?.hash)) {
       throw new TypeError('Um par de evidência do CSV não possui identificador e hash íntegros.');
     }
-    pairs.push(`${evidenceId}=${hash}`);
   }
-  return completeListCell(pairs, ';');
 }
 
 function boundedScalar(value) {

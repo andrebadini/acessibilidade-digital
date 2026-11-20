@@ -9,10 +9,11 @@ import { sha256Hex } from '../../src/core/report/hash.js';
 import { buildPanelSummary } from '../../src/panel/panel-summary.js';
 import { SAMPLE_AUDIT } from '../../fixtures/audits/sample-audit.js';
 import { buildReportView } from '../../src/review/report-view.js';
+import { renderTechnicalJson } from '../../src/core/report/earl-json.js';
 
-// O anexo do relatório entregue é o lugar único de cada evidência: imagem, ID e os DOIS SHA-256 inteiros
-// (o do registro e o do arquivo PNG). As ocorrências apontam para o item do anexo ("ver Anexo de
-// evidências, item N"), e cada evidência aparece uma vez — nada de procurar a ficha de olho no arquivo.
+// 1.2.0: os relatórios legíveis (HTML, PDF e a tela) não mostram impressões digitais (SHA-256), IDs de
+// evidência nem anexo com fichas. As imagens aparecem junto das constatações, cada PNG uma vez no arquivo.
+// O JSON técnico continua com os hashes, porque o armazenamento os valida.
 
 const ELEMENT_PNG_SHA256 = await sha256Hex(
   decodePngDataUrl(SAMPLE_AUDIT.evidence.find(evidence => evidence.kind === 'element').dataUrl).bytes);
@@ -46,64 +47,40 @@ async function fixture() {
   return { model, view };
 }
 
-test('o anexo entregue mostra cada evidência uma vez, com ID e os dois SHA-256 inteiros', async () => {
+function visible(html) {
+  return html.replace(/<style[^>]*>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>|<meta[^>]*>/gu, ' ').replace(/<[^>]*>/gu, ' ');
+}
+
+test('o HTML e o PDF entregues não trazem impressão digital nem ID de evidência, e o JSON continua com elas', async () => {
   const { model, view } = await fixture();
-  const html = renderHtmlReport(model, { reportView: view });
   const element = model.evidence.find(evidence => evidence.kind === 'element');
-  // Uma ficha por evidência, identificada pelo item do anexo e pela âncora numerada.
-  for (const [index, evidence] of view.technicalEvidence.entries()) {
-    assert.equal((html.match(new RegExp(`data-report-evidence="${evidence.evidenceId}"`, 'gu')) ?? []).length, 1,
-      `a evidência ${evidence.evidenceId} aparece uma única vez no anexo`);
-    assert.equal((html.match(new RegExp(`id="report-evidence-${index + 1}"`, 'gu')) ?? []).length, 1);
-    assert.match(html, new RegExp(`Item ${index + 1} — ${evidence.evidenceId}`, 'u'));
+  for (const forPrint of [false, true]) {
+    const html = renderHtmlReport(model, { reportView: view, forPrint });
+    assert.equal(html.includes(element.hash), false, `forPrint=${forPrint}: hash do registro`);
+    assert.equal(html.includes(element.binarySha256), false, `forPrint=${forPrint}: hash do arquivo PNG`);
+    assert.doesNotMatch(visible(html), /SHA-256|hash|impressão digital|integridade/iu, `forPrint=${forPrint}`);
+    for (const evidence of view.technicalEvidence) {
+      assert.equal(visible(html).includes(evidence.evidenceId), false, `forPrint=${forPrint}: ${evidence.evidenceId}`);
+    }
+    assert.doesNotMatch(html, /data-report-annex|Anexo de evidências/u, `forPrint=${forPrint}: sem anexo de fichas`);
   }
-  const card = html.slice(html.indexOf(`data-report-evidence="${element.evidenceId}"`)).split('</article>')[0];
-  assert.match(card, /ID da evidência/u);
-  assert.match(card, /Impressão digital \(SHA-256\) do registro/u);
-  assert.match(card, /SHA-256 do arquivo de imagem \(PNG\)/u);
-  assert.match(card, new RegExp(element.hash, 'u'));
-  assert.match(card, new RegExp(element.binarySha256, 'u'));
-  // A imagem é o arquivo que o segundo hash identifica: a ficha mostra o PNG ou — quando ele já foi
-  // apresentado na seção da ocorrência, que é a regra de 1.1.61 de apresentar cada captura uma vez —
-  // aponta para o lugar onde ele está. Uma das duas tem de existir, e o PNG está no arquivo.
-  assert.ok(/<svg class="evidence-media[^"]*"[^>]*><use href="#evidence-image-\d+"/u.test(card) ||
-    /A imagem não se repete aqui: <a href="#[\w-]+">/u.test(card),
-    'a ficha do anexo mostra a imagem da própria evidência ou aponta para onde ela foi apresentada');
-  assert.equal((html.match(/data:image\/png;base64,/gu) ?? []).length >= 1, true,
-    'o PNG guardado vai dentro do próprio arquivo entregue');
-  // A explicação em linguagem simples acompanha o anexo, uma vez.
-  assert.equal((html.match(/impressão digital do arquivo/gu) ?? []).length >= 1, true);
+  const json = renderTechnicalJson(model);
+  assert.ok(json.includes(element.hash), 'o registro técnico completo segue no JSON');
+  assert.ok(json.includes(element.binarySha256));
 });
 
-test('as ocorrências apontam para o item do anexo, com o mesmo número do título da ficha', async () => {
+test('as imagens aparecem junto das constatações, e cada PNG entra uma vez no arquivo', async () => {
   const { model, view } = await fixture();
-  const html = renderHtmlReport(model, { reportView: view });
-  const numbers = [...html.matchAll(/Ver Anexo de evidências, item (\d+)<\/a>/gu)].map(match => Number(match[1]));
-  assert.ok(numbers.length > 0, 'a ocorrência cita o item do anexo');
-  for (const number of new Set(numbers)) {
-    assert.equal((html.match(new RegExp(`id="report-evidence-${number}"`, 'gu')) ?? []).length, 1);
-    const annexed = view.technicalEvidence[number - 1];
-    assert.match(html, new RegExp(`Item ${number} — ${annexed.evidenceId}`, 'u'));
-  }
-  // O link é um link de verdade no HTML entregue, não só um texto.
-  assert.match(html, /<a data-report-consult-evidence href="#report-evidence-\d+">Ver Anexo de evidências, item \d+<\/a>/u);
-});
-
-test('o PDF de leitura preserva os dois hashes de cada evidência na tabela do anexo', async () => {
-  const { model, view } = await fixture();
-  const print = renderHtmlReport(model, { reportView: view, forPrint: true });
   const element = model.evidence.find(evidence => evidence.kind === 'element');
-  const annexIndex = view.technicalEvidence.findIndex(evidence => evidence.evidenceId === element.evidenceId) + 1;
-  const row = print.slice(print.indexOf(`<tr id="report-evidence-${annexIndex}"`)).split('</tr>')[0];
-  assert.ok(row.includes(element.binarySha256), 'a linha do anexo é a da evidência do elemento');
-  assert.match(row, /Impressão digital \(SHA-256\) do registro/u);
-  assert.match(row, /SHA-256 do arquivo de imagem \(PNG\)/u);
-  assert.match(row, new RegExp(element.hash, 'u'));
-  assert.match(row, new RegExp(element.binarySha256, 'u'));
-  assert.match(print, /Item \d+ — ev-/u);
+  for (const forPrint of [false, true]) {
+    const html = renderHtmlReport(model, { reportView: view, forPrint });
+    const card = html.slice(html.indexOf('data-report-item-card="5.1.1"')).split('</article>')[0];
+    assert.match(card, /data-report-example="element"[\s\S]*<svg class="evidence-media evidence-media--marked"[^>]*><use href="#report-image-\d+"/u);
+    assert.equal(html.split(element.dataUrl).length - 1, 1, `forPrint=${forPrint}`);
+  }
 });
 
-test('o relatório autônomo nomeia o Anexo de evidências e leva o número do item na legenda', async () => {
+test('o relatório autônomo (rota sem ReportView) mantém o anexo numerado, sem impressões digitais', async () => {
   const { model } = await fixture();
   const html = renderHtmlReport(model);
   const element = model.evidence.find(evidence => evidence.kind === 'element');
@@ -112,8 +89,6 @@ test('o relatório autônomo nomeia o Anexo de evidências e leva o número do i
   assert.match(html, new RegExp(`<a href="#evidencia-${annexNumber}">ver Anexo de evidências, item ${annexNumber}</a>`, 'u'));
   const card = html.slice(html.indexOf(`id="evidencia-${annexNumber}"`)).split('</article>')[0];
   assert.match(card, new RegExp(`Item ${annexNumber} — ${element.evidenceId}`, 'u'));
-  assert.match(card, new RegExp(element.binarySha256, 'u'));
-  assert.match(card, /SHA-256 do arquivo de imagem \(PNG\)/u);
-  // Nenhuma legenda manda procurar "o anexo" sem dizer o item.
-  assert.doesNotMatch(html, /Consultar o arquivo original no anexo/u);
+  assert.equal(html.includes(element.binarySha256), false);
+  assert.doesNotMatch(visible(html), /SHA-256/u);
 });

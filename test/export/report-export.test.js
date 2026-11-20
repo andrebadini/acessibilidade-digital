@@ -279,7 +279,11 @@ test('v1 review-ready pending revision persists four exact artifacts and rejects
   await assert.rejects(persistExportSuccess(wrongRevision, store), /identidade|revisão|proveniência/i);
   assert.deepEqual([await store.getAuditSnapshot(model.auditId), await store.getLatest(), await store.getExportReceipt(model.auditId)], durableAfterControl);
   result.exportDeliveryIdentity = originalIdentity;
-  assert.equal((result.html.match(/<h2\b/gu) ?? []).length, 8, 'sete seções originais + Mapa do teclado (1.1.58)');
+  // 1.2.0: cabeçalho + sete seções enxutas, com os mesmos títulos no HTML, no PDF e na tela.
+  assert.deepEqual([...result.html.matchAll(/<h2 id="report-heading-\d">([^<]+)<\/h2>/gu)].map(match => match[1]), [
+    'Resumo', 'O que corrigir primeiro', 'Constatações por item da ABNT', 'Revisão humana',
+    'Mapas de leitura e de teclado', 'Matriz ABNT NBR 17225', 'Método e limites',
+  ]);
   assert.equal((result.html.match(/Câmara dos Deputados/gu) ?? []).length, 2);
   const identity = {
     auditId: model.auditId,
@@ -288,17 +292,16 @@ test('v1 review-ready pending revision persists four exact artifacts and rejects
     attemptId: String(acquired.exportAttempt),
   };
   assert.deepEqual(result.exportDeliveryIdentity, identity);
-  for (const artifact of [result.html, result.json, result.csv]) {
-    assert.match(artifact, /ExportDeliveryIdentityV1/u);
-    for (const value of Object.values(identity)) assert.match(artifact, new RegExp(String(value), 'u'));
-    assert.doesNotMatch(artifact, new RegExp(ownerId, 'u'));
-  }
-  assert.match(result.html, /Resultado consolidado: Não atendido neste teste/u);
-  assert.doesNotMatch(result.html, /Resultado consolidado: failed|Impacto:<\/strong> moderate|Classificação:<\/strong> failed/u);
-  assert.equal((result.html.match(/data-report-preview-evidence=/gu) ?? []).length >= 2, true);
-  assert.match(result.html, /data-report-evidence="ev-full" data-evidence-kind="full-page"/u);
-  assert.match(result.html, /ev-control[\s\S]*ev-full|ev-full[\s\S]*ev-control/u);
-  assert.match(result.html, /<nav class="section-nav" aria-label="Seções do relatório">/u);
+  // A identidade da entrega continua no registro técnico (JSON) e, sem o hash do modelo, no CSV; o HTML
+  // legível não a imprime.
+  assert.match(result.json, /ExportDeliveryIdentityV1/u);
+  for (const value of Object.values(identity)) assert.match(result.json, new RegExp(String(value), 'u'));
+  assert.match(result.csv, /ExportDeliveryIdentityV1/u);
+  assert.doesNotMatch(result.csv, new RegExp(identity.modelHash, 'u'));
+  assert.doesNotMatch(result.html, /ExportDeliveryIdentityV1/u);
+  assert.equal(result.html.includes(identity.modelHash), false);
+  for (const artifact of [result.html, result.json, result.csv]) assert.doesNotMatch(artifact, new RegExp(ownerId, 'u'));
+  assert.match(result.html, /<nav class="section-nav" aria-label="Seções do relatório" data-report-navigation="">/u);
   for (let index = 1; index <= 7; index += 1) {
     assert.match(result.html, new RegExp(`href="#report-section-${index}"`, 'u'));
     assert.match(result.html, new RegExp(`id="report-section-${index}"`, 'u'));
@@ -307,55 +310,32 @@ test('v1 review-ready pending revision persists four exact artifacts and rejects
   assert.ok(result.html.includes(`script-src '${REPORT_VIEW_SCRIPT_CSP_HASH}'`));
   assert.match(result.html, /<body class="report-view-document">/u);
   const printableBody = result.html.slice(result.html.indexOf('<body class="report-view-document">'));
-  const printableHeading = printableBody.indexOf('<h1>Relatório de auditoria de acessibilidade</h1>');
-  const printableIdentity = printableBody.indexOf(`<p class="report-static-identity">Escopo avaliado: ${model.finalUrl}.</p>`);
+  const printableHeading = printableBody.indexOf('<h1 class="report-head__title">Relatório de acessibilidade digital</h1>');
+  const printableIdentity = printableBody.indexOf(`<dt>Página avaliada</dt><dd>${model.finalUrl}</dd>`);
   const printableSummary = printableBody.indexOf('id="report-section-1"');
   assert.equal(printableHeading >= 0 && printableHeading < printableIdentity && printableIdentity < printableSummary, true,
-    'o documento imprimível deve começar semanticamente pelo h1 e preservar a URL final antes do sumário');
+    'o documento imprimível deve começar semanticamente pelo h1 e preservar a URL final antes do resumo');
   assert.doesNotMatch(result.html, /data-report-export|data-report-highlight/iu);
-  assert.match(result.html, /Formatos desta entrega: HTML, PDF, CSV e JSON/u);
-  const summaryStart = result.html.indexOf('id="report-section-1"');
-  const navigationStart = result.html.indexOf('<div data-report-navigation>');
-  const resultsStart = result.html.indexOf('id="report-section-2"');
-  assert.equal(summaryStart >= 0 && summaryStart < navigationStart && navigationStart < resultsStart, true);
   assert.match(result.html, /data-report-outcome/u);
-  assert.match(result.html, /data-report-coverage[^>]*>[\s\S]*não é nota, certificação/iu);
-  assert.equal((result.html.match(/<button type="button" class="summary-card" data-report-metric="(?:failed|alerts|humanReview|passed)"/gu) ?? []).length, 4);
-  for (const label of ['Sumário', 'Resultados', 'Quadro de constatações', 'Revisão guiada', 'Mapa de leitura', 'Matriz ABNT', 'Metodologia e evidências']) {
-    assert.match(result.html, new RegExp(`>${label}<`, 'u'));
-  }
-  assert.match(result.html, /Os filtros exigem JavaScript local\. Todos os registros continuam disponíveis/u);
-  assert.match(result.html, /data-report-metric="passed"[\s\S]*<strong>1<\/strong>[\s\S]*0 ocorrências/u);
+  assert.match(result.html, /data-report-coverage[^>]*>Cobertura automática: /u);
+  assert.equal((result.html.match(/<div class="kpi kpi--(?:failed|alerts|humanReview|passed)" data-report-metric="(?:failed|alerts|humanReview|passed)"/gu) ?? []).length, 4);
+  assert.match(result.html, /data-report-metric="passed"[\s\S]*?<strong class="kpi__value">1<\/strong>/u);
   assert.doesNotMatch(result.html, /\[&quot;page-1&quot;,&quot;audita-core&quot;,&quot;keyboard-focus-trap&quot;\]/u);
-  assert.match(result.html, /Verificação não testada: Armadilha de foco — Página 1\./u);
-  const expectedCards = Object.values(reportView.issues).reduce((total, group) => total + group.length, 0);
-  assert.equal((result.html.match(/<article class="occurrence-card"/gu) ?? []).length, expectedCards);
-  const failedCard = result.html.match(/<article class="occurrence-card"[^>]*data-result="failed"[^]*?<\/article>/u)?.[0] ?? '';
+  const failedCard = result.html.match(/<article class="finding-card finding-card--failed"[^]*?<\/article>/u)?.[0] ?? '';
   assert.ok(failedCard);
-  const passedCard = result.html.match(/<article class="occurrence-card"[^>]*data-result="passed"[^]*?<\/article>/u)?.[0] ?? '';
-  assert.match(passedCard, /Nenhuma correção é indicada/iu);
-  assert.doesNotMatch(passedCard, /após a correção/iu);
-  const orderedMarkers = [
-    'data-report-issue-heading', 'data-report-plain-block="impact"', 'data-report-plain-block="observed"',
-    'data-report-plain-block="correction"', 'data-report-plain-block="announcement"',
-    'data-report-plain-block="normative"',
-    'data-report-evidence-preview', 'data-report-live-action="evidence-only"',
-    'data-report-consult-evidence', 'data-report-technical',
-  ];
+  const orderedMarkers = ['finding-card__title', 'data-report-card-pills', 'finding-card__facts', 'data-report-examples', 'data-findings-citation-block'];
   let markerPosition = -1;
   for (const marker of orderedMarkers) {
     const next = failedCard.indexOf(marker);
-    assert.equal(next > markerPosition, true, `${marker} deve preservar a ordem progressiva`);
+    assert.equal(next > markerPosition, true, `${marker} deve preservar a ordem do cartão`);
     markerPosition = next;
   }
-  const technicalStart = failedCard.indexOf('data-report-technical');
-  assert.equal((failedCard.slice(0, technicalStart).match(/<img\b/gu) ?? []).length, 1);
-  assert.equal((failedCard.slice(0, technicalStart).match(/data-evidence-treatment="failed"/gu) ?? []).length, 1);
-  assert.equal((failedCard.slice(technicalStart).match(/<img\b/gu) ?? []).length, 0);
-  assert.match(failedCard, /O destaque ao vivo não está disponível neste relatório/u);
-  assert.match(failedCard, /href="#report-evidence-1"/u);
-  assert.doesNotMatch(failedCard, /<details[^>]*data-report-technical[^>]*\sopen\b/iu);
-  assert.match(result.html, /@media print\{[\s\S]*details:not\(\[open\]\)>\*:not\(summary\)\{display:block!important\}/u);
+  assert.equal((failedCard.match(/data-evidence-treatment="failed"/gu) ?? []).length, 1);
+  assert.doesNotMatch(failedCard, /<details|ev-control|ev-full|SHA-256/u);
+  assert.match(result.html, /data-report-item-card="5\.1\.2" data-result="passed"/u);
+  // Nada é aberto à força na impressão: o secundário fica só na tela.
+  assert.match(result.html, /\.screen-only,\[data-screen-only\]/u);
+  assert.doesNotMatch(result.html, /details:not\(\[open\]\)>\*:not\(summary\)\{display:block!important\}/u);
 });
 
 test('accepts an honest partial delivery from a review-ready revision and persists it as partial', async () => {
@@ -1241,7 +1221,9 @@ test('prints the exact final canonical HTML after CSV availability is known, inc
   const printedHtml = await printBlobs[0].text();
   assert.equal(printedHtml, result.html);
   assert.match(printedHtml, /2026-08-26T15:00:00\.000Z/u);
-  assert.match(printedHtml, new RegExp(result.model.integrity.canonicalModelHash, 'u'));
+  // 1.2.0: o hash do modelo fica no JSON técnico, não no HTML legível.
+  assert.equal(printedHtml.includes(result.model.integrity.canonicalModelHash), false);
+  assert.ok(result.json.includes(result.model.integrity.canonicalModelHash));
   assert.match(printedHtml, /CSV não foi gerado/iu);
   assert.deepEqual(JSON.parse(result.json).audit, result.model);
   assert.equal(result.csv, null);
@@ -1275,7 +1257,7 @@ test('discards a provisional fallback PDF and rerenders the exact final fallback
   assert.deepEqual(result.pdf, FALLBACK_PDF);
   assert.equal(result.pdfFallback, true);
   assert.equal(result.model.report.artifact.pdfFallback, true);
-  assert.match(result.html, new RegExp(result.model.integrity.canonicalModelHash, 'u'));
+  assert.equal(result.html.includes(result.model.integrity.canonicalModelHash), false);
   assert.match(result.html, /estrutura|marcação|outline/iu);
   assert.equal(result.csv, (await import('../../src/core/report/csv.js')).renderOccurrenceCsv(result.model));
 });

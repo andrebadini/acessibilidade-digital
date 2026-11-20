@@ -295,7 +295,7 @@ test('renders all report sections, 146 items, occurrences and evidence records',
   for (const label of [
     'Identidade, escopo e estado da auditoria', 'Sumário executivo', 'Ações e filtros', 'Ocorrências priorizadas',
     'Mapa de leitura da página', 'Revisão humana', 'Inventário de recursos de acessibilidade',
-    'Matriz completa dos 146 itens', 'Anexo de evidências', 'Metodologia, proveniência e integridade',
+    'Matriz completa dos 146 itens', 'Anexo de evidências', 'Metodologia e proveniência',
   ]) assert.match(html, new RegExp(label, 'u'));
   assert.equal((html.match(/data-report-item=/gu) || []).length, 146);
   for (const item of SAMPLE_AUDIT.itemResults) assert.match(html, new RegExp(`>${item.id.replaceAll('.', '\\.')}(?:<| —)`, 'u'));
@@ -304,7 +304,8 @@ test('renders all report sections, 146 items, occurrences and evidence records',
   assert.match(html, /Prévia de anúncio/u);
   assert.match(html, /não é transcrição literal|pode variar conforme o navegador/iu);
   assert.match(html, /relógio local[^.]*não[^.]*carimbo[^.]*certificado/iu);
-  assert.match(html, /SHA-256/u);
+  // 1.2.0: nenhuma impressão digital no texto legível; o JSON continua com o registro técnico completo.
+  assert.doesNotMatch(html.replace(/<style[^>]*>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>|<meta[^>]*>/gu, ''), /SHA-256|hash/iu);
 });
 
 test('renders item context separately from source and tested WCAG plus the frozen source ledger', () => {
@@ -315,8 +316,8 @@ test('renders item context separately from source and tested WCAG plus the froze
   assert.match(card, /Critérios mapeados pela fonte/iu);
   assert.match(card, /Critérios efetivamente testados[\s\S]{0,80}Nenhum/iu);
   assert.doesNotMatch(card, /Section 508[^<]*2\.4\.3/iu);
-  assert.match(html, /ABNT-NBR-17225-Acessibilidade-Digital\.pdf/u);
-  assert.match(html, /1c3ee66b7fd606367e3de087e6a55fea90f4d368d8a1f769141d5e3b96d32afc/u);
+  assert.match(html, /ABNT NBR 17225:2025<\/strong> — versão 2025; identificador <code>abnt\.nbr17225\.2025<\/code>; cópia local de referência/u);
+  assert.doesNotMatch(html, /1c3ee66b7fd606367e3de087e6a55fea90f4d368d8a1f769141d5e3b96d32afc/u);
   assert.match(html, /https:\/\/www\.w3\.org\/TR\/WCAG22\//u);
   assert.match(html, /https:\/\/www\.access-board\.gov\/ict\//u);
   assert.match(html, /https:\/\/www\.section508\.gov\/develop\/applicability-conformance\//u);
@@ -367,7 +368,8 @@ test('embeds occurrence-specific marked screenshots and raw evidence with useful
   assert.match(html, /Contorno vermelho: elemento com falha\. O restante da imagem aparece escurecido só como contexto\./u);
   assert.match(html, /class="evidence-highlight evidence-highlight--review"/u);
   assert.match(html, /Contorno âmbar tracejado: elemento que precisa de revisão humana\./u);
-  assert.match(html, /marcação é derivada[^.]*ver Anexo de evidências, item 2[^.]*PNG original e os dois SHA-256/iu);
+  assert.match(html, /marcação é derivada[^.]*ver Anexo de evidências, item 2[^.]*PNG original\./iu);
+  assert.doesNotMatch(html, /dois SHA-256/iu);
   assert.match(html, /<style>[^]*@page\s*\{[^}]*size:\s*A4/iu);
   assert.match(html, /thead\s*\{[^}]*display:\s*table-header-group/iu);
   assert.equal((html.match(/<script>/gu) || []).length, 1);
@@ -570,7 +572,7 @@ test('renders the approved ten-section information hierarchy before technical me
     'Inventário de recursos de acessibilidade',
     'Matriz completa dos 146 itens',
     'Anexo de evidências',
-    'Metodologia, proveniência e integridade',
+    'Metodologia e proveniência',
   ];
   let previous = -1;
   for (const heading of headings) {

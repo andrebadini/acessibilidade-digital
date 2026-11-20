@@ -69,12 +69,9 @@ function segmentCaption(format, segment, count, codes) {
 
 function provenanceOf(map) {
   return [
-    ['Artefato derivado', map.evidenceId], ['Captura original preservada', map.fullPageEvidenceId],
-    ['Hash da captura original', map.derivation.sourceHash], ['Hash derivado', map.hash],
-    ['Hash da geometria', map.derivation.geometrySnapshotHash],
+    // Sem impressões digitais (1.2.0): o registro técnico com elas é o JSON.
     ['Algoritmo', `${map.derivation.algorithm} ${map.derivation.version}`],
     ['Limites', `${map.limits.maxNodes} elementos; ${map.limits.maxSegments} segmentos; ${map.limits.maxDerivedBytes} bytes derivados; ${map.limits.maxLegendCodePoints} pontos de código da legenda.`],
-    ...map.segments.map(segment => [`Hash do segmento ${segment.index}`, segment.contentHash]),
   ];
 }
 

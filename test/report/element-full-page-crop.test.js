@@ -243,19 +243,19 @@ test('a ocorrência mostra o recorte da captura integral em vez do aviso de alvo
   assert.equal((html.match(/href="data:image\/png;base64,/gu) ?? []).length, 1);
 });
 
-test('a ficha do anexo recorta a integral e diz de qual captura saiu o recorte', async () => {
+test('a ficha do anexo (rota sem ReportView) recorta a integral e diz de qual captura saiu o recorte, sem impressão digital', async () => {
   const model = await modelWithRect();
   const html = renderHtmlReport(model);
   const card = html.slice(html.indexOf('id="evidencia-2"')).split('</article>')[0];
   assert.match(card, /data-evidence-crop-source="ev-full"|data-evidence-crop-source/u);
   assert.match(card, /A imagem original é a captura integral/u);
   assert.match(card, /ev-full/u);
-  // O código do arquivo é o da captura que a pessoa pode baixar — não "não registrado".
+  // O código do arquivo continua derivável (o JSON e o armazenamento o usam), mas não é impresso.
   const element = model.evidence.find(artifact => artifact.kind === 'element');
   const source = model.evidence.find(artifact => artifact.kind === 'full-page');
   assert.equal(evidenceFileHashPresentation(element, source).value, INTEGRAL_HASH);
-  assert.match(card, new RegExp(INTEGRAL_HASH, 'u'));
-  assert.match(card, /recorte da captura integral ev-full/u);
+  assert.equal(card.includes(INTEGRAL_HASH), false);
+  assert.doesNotMatch(card, /SHA-256/u);
 });
 
 test('o relatório completo da revisão recorta a integral sem duplicar os pixels dela', async () => {
@@ -265,9 +265,9 @@ test('o relatório completo da revisão recorta a integral sem duplicar os pixel
     const count = (html.match(/data-evidence-crop-source="ev-full"/gu) ?? []).length;
     assert.ok(count > 0, `forPrint=${forPrint}: o recorte aparece no documento entregue`);
     assert.equal((html.match(/href="data:image\/png;base64,/gu) ?? []).length, 1,
-      `forPrint=${forPrint}: a captura integral aparece uma vez, no registro de imagens; figuras e recortes a referenciam`);
-    assert.match(html, /<use href="#evidence-image-0"/u);
-    assert.match(html, /Recorte tirado da captura da página inteira desta auditoria/u);
+      `forPrint=${forPrint}: a captura integral aparece uma vez, no registro de imagens; os recortes a referenciam`);
+    assert.match(html, /<use href="#report-image-1"/u);
+    assert.match(html, /data-report-example="element"/u);
   }
   const card = view.technicalEvidence.find(evidence => evidence.evidenceId === 'ev-control');
   assert.equal(card.dataUrl, undefined);

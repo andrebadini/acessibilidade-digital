@@ -133,11 +133,9 @@ export function keyboardMapPresentation(pages, maps) {
       stops,
       suspects,
       provenance: [
-        ['Artefato derivado', map.evidenceId], ['Captura original preservada', map.fullPageEvidenceId],
-        ['Hash da captura original', map.derivation.sourceHash], ['Hash derivado', map.hash],
+        // Sem impressões digitais (1.2.0): o registro técnico com elas é o JSON.
         ['Algoritmo', `${map.derivation.algorithm} ${map.derivation.version}`],
         ['Limites', `${map.limits.maxStops} posições de Tab; ${map.limits.maxSuspects} itens suspeitos; ${map.limits.maxSegments} trechos.`],
-        ...map.segments.map(segment => [`Hash do trecho ${segment.index}`, segment.contentHash]),
       ],
     };
   });

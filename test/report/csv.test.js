@@ -23,8 +23,7 @@ const HEADERS = [
   'item_wcag_refs', 'source_wcag_refs', 'tested_wcag_refs', 'wcag_refs',
   'section_508_refs', 'title', 'description', 'selector',
   'frame_path', 'accessible_preview', 'accessible_preview_source',
-  'evidence_refs', 'consumer_basis_ref', 'evidence_hashes',
-  'canonical_model_hash', 'evidence_manifest_hash',
+  'evidence_refs', 'consumer_basis_ref',
   'review_answer', 'review_decided_at', 'reviewed_item_outcome', 'review_note',
 ];
 const DETAIL_MARKER = '[detalhe disponível somente no HTML/JSON]';
@@ -61,7 +60,7 @@ test('serializes a deterministic RFC 4180 occurrence table with fixed versioned 
   const csv = renderOccurrenceCsv(verified);
   const records = parseQuotedCsv(csv);
 
-  assert.equal(OCCURRENCE_CSV_VERSION, 'audita-occurrences-v3');
+  assert.equal(OCCURRENCE_CSV_VERSION, 'audita-occurrences-v4');
   assert.deepEqual(OCCURRENCE_CSV_COLUMNS, HEADERS);
   assert.equal(renderOccurrenceCsv(verified), csv);
   assert.deepEqual([...new TextEncoder().encode(csv).subarray(0, 3)], [0xef, 0xbb, 0xbf]);
@@ -69,7 +68,7 @@ test('serializes a deterministic RFC 4180 occurrence table with fixed versioned 
   assert.deepEqual(records[0], HEADERS);
   assert.deepEqual(records.slice(1).map(row => row[2]), verified.occurrences.map(value => value.occurrenceId));
   assert.deepEqual(asRecord(records[1]), {
-    csv_schema_version: 'audita-occurrences-v3',
+    csv_schema_version: 'audita-occurrences-v4',
     audit_id: 'audit-sample-20260826',
     occurrence_id: 'occ-focus-failed',
     page_id: 'page-1',
@@ -96,9 +95,6 @@ test('serializes a deterministic RFC 4180 occurrence table with fixed versioned 
     accessible_preview_source: DETAIL_MARKER,
     evidence_refs: 'ev-full;ev-control',
     consumer_basis_ref: 'br.consumer.accessibility.fixed.v2',
-    evidence_hashes: `ev-full=${verified.evidence[0].hash};ev-control=${verified.evidence[1].hash}`,
-    canonical_model_hash: verified.integrity.canonicalModelHash,
-    evidence_manifest_hash: verified.integrity.evidenceManifestHash,
     review_answer: '',
     review_decided_at: '',
     reviewed_item_outcome: '',
@@ -259,7 +255,7 @@ test('fails a 256-item reference list that would otherwise be truncated inside a
   );
 });
 
-test('never truncates a complete correlation list to add spreadsheet neutralization', async () => {
+test('never truncates a long correlation list: the 256 evidence IDs stay complete, with the neutralized first prefix', async () => {
   const input = structuredClone(SAMPLE_AUDIT);
   const ids = Array.from({ length: 256 }, (_, index) => {
     const prefix = index === 0 ? `-ev-${index}-` : `ev-${index}-`;
@@ -284,12 +280,8 @@ test('never truncates a complete correlation list to add spreadsheet neutralizat
   input.occurrences[0].evidenceIds = [...input.occurrences[0].evidenceRefs];
 
   const verified = await verifiedAudit(input);
-  const projectedHashLength = ids.reduce((sum, id) => sum + id.length + 1 + 64, 0) + ids.length - 1;
-  assert.equal(projectedHashLength, 32_000);
-  assert.throws(
-    () => renderOccurrenceCsv(verified),
-    error => error instanceof RangeError && /CSV|lista|célula|perda|neutraliza|trunc/iu.test(error.message),
-  );
+  const row = asRecord(parseQuotedCsv(renderOccurrenceCsv(verified))[1]);
+  assert.equal(row.evidence_refs, `'${ids.join(';')}`, 'a lista inteira, com o prefixo neutralizado só uma vez');
 });
 
 test('rejects attacker-supplied hash-shaped V2 claims before any CSV projection', async () => {
@@ -303,15 +295,15 @@ test('rejects attacker-supplied hash-shaped V2 claims before any CSV projection'
   await assert.rejects(verifiedAudit(input), /modelo|integridade|hash/iu);
 });
 
-test('emits correlated hashes only from an integrity-verified immutable snapshot', async () => {
+test('the CSV of an integrity-verified snapshot carries no fingerprint column or value (1.2.0)', async () => {
   const verified = await verifiedAudit(SAMPLE_AUDIT);
-
-  const first = asRecord(parseQuotedCsv(renderOccurrenceCsv(verified))[1]);
-
-  assert.match(first.evidence_hashes,
-    /^ev-full=[a-f0-9]{64};ev-control=[a-f0-9]{64}$/u);
-  assert.equal(first.canonical_model_hash, verified.integrity.canonicalModelHash);
-  assert.equal(first.evidence_manifest_hash, verified.integrity.evidenceManifestHash);
+  const csv = renderOccurrenceCsv(verified);
+  assert.doesNotMatch(csv.split('\r\n')[0], /hash|sha/iu);
+  assert.doesNotMatch(csv, /[a-f0-9]{64}/u);
+  for (const artifact of verified.evidence) assert.equal(csv.includes(artifact.hash), false);
+  assert.equal(csv.includes(verified.integrity.canonicalModelHash), false);
+  const first = asRecord(parseQuotedCsv(csv)[1]);
+  assert.equal(first.evidence_refs, 'ev-full;ev-control');
 });
 
 test('neutralizes the spreadsheet surface by projecting hostile prefixes out of every rich cell', async () => {
@@ -587,7 +579,6 @@ test('preserves every canonical leading ID character without losing correlations
     assert.equal(row.page_id, `${formulaPrefix}${pageId}`);
     assert.equal(row.occurrence_id, `${formulaPrefix}${occurrenceId}`);
     assert.equal(row.evidence_refs, `${formulaPrefix}${evidenceIds.join(';')}`);
-    assert.match(row.evidence_hashes, new RegExp(`^${formulaPrefix ? "'" : ''}${escapeRegExp(evidenceIds[0])}=[a-f0-9]{64};${escapeRegExp(evidenceIds[1])}=[a-f0-9]{64}$`, 'u'));
   }
 });
 
@@ -640,7 +631,7 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
 
-test('v3 carries the human review answer and keeps the consumer basis restricted to requirements', async () => {
+test('v4 carries the human review answer and keeps the consumer basis restricted to requirements', async () => {
   const { applyReviewDecisions, createReviewDecision } = await import('../../src/core/review/decisions.js');
   const reviewed = applyReviewDecisions(SAMPLE_AUDIT, [createReviewDecision({
     auditId: SAMPLE_AUDIT.auditId, itemId: '5.1.4', occurrenceId: 'occ-focus-review', answer: 'não conforme',

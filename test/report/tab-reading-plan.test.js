@@ -139,9 +139,11 @@ test('o quadro de constatações recebe UM achado com todos os pontos e uma cita
   assert.ok(finding.occurrenceIds.includes('occ-tab-n-tab-2'));
   assert.ok(!finding.occurrenceIds.includes('occ-tab-n-tab-3'));
   assert.ok(finding.text.includes('Tab 1, botão “Buscar”') && finding.text.includes('Tab 2, campo de texto sem nome'));
-  // A citação fala uma vez da página, uma vez do item normativo e uma vez das evidências.
+  // A citação fala uma vez da página e uma vez do item normativo; IDs e impressões digitais das
+  // evidências ficam fora do texto (1.2.0) e seguem nos dados do quadro.
   assert.equal((finding.citation.match(/ABNT NBR 17225:2025/gu) ?? []).length, 1);
-  assert.equal((finding.citation.match(/Evidência:/gu) ?? []).length, 1);
+  assert.doesNotMatch(finding.citation, /Evidência|SHA-256/u);
+  assert.ok(finding.evidenceIds.length > 0);
   assert.match(finding.citation, /item 5\.13\.10 \(Componentes com nome acessível, requisito\)/u);
   assert.ok(finding.citation.includes(finding.text));
   assert.equal(finding.evaluator, 'Fiscal Ana');
