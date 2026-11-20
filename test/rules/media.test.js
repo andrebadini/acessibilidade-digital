@@ -241,3 +241,14 @@ test('updating content over five seconds needs explicit control and essentiality
     durationSeconds: -1, essentiality: 'non-essential', hasPauseControl: false
   }))).outcome, 'cantTell');
 });
+
+// 1.2.0 — "não aplicável" só quando a ausência foi medida.
+
+test('sem sonda de interação nem de atualização, a ausência observada não vira "não aplicável"', async () => {
+  for (const ruleId of ['interaction-animation', 'updating-content-control']) {
+    const result = await evaluate(ruleId, snapshot([record('p', 'p', { text: 'Conteúdo estático' })]));
+    assert.equal(result.outcome, 'cantTell', ruleId);
+    assert.deepEqual(result.targets, []);
+    assert.ok(result.limitations.length > 0, ruleId);
+  }
+});

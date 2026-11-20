@@ -172,7 +172,9 @@ export function collectRuntimePageData() {
   const contextReadable = element => element instanceof Element && contextState(element) === 'accessible';
   const warningText = value => {
     const normalized = String(value || '').normalize('NFKC').toLocaleLowerCase('pt-BR').replace(/\s+/gu, ' ').trim();
-    return ['nova aba', 'nova guia', 'nova janela', 'abre em nova aba', 'abre em nova guia', 'abre em nova janela']
+    // Mesmas expressões da regra 5.7.6 (português, inglês e espanhol).
+    return ['nova aba', 'nova guia', 'nova janela', 'abre em nova aba', 'abre em nova guia', 'abre em nova janela',
+      'new tab', 'new window', 'nueva pestaña', 'nueva ventana']
       .some(phrase => normalized.includes(phrase));
   };
   const contextObservation = element => {

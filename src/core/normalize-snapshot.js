@@ -867,12 +867,17 @@ function normalizeColumnar(raw) {
     };
     // Ignored generic containers remain relevant. Only explicit exclusion reasons
     // prove invisibility, including descendants absent from the AX tree.
+    // `inert` tira a subárvore da árvore de acessibilidade e da interação (medido no Chrome 155: o
+    // nó nem aparece em getFullAXTree). Sem esta linha, um campo sem rótulo atrás de um modal com
+    // `inert` era acusado em 5.9.3 como se alguém pudesse usá-lo. A caixa desenhada continua em
+    // `hasRenderedBox`, então as regras visuais (contraste) seguem avaliando o que se vê.
     let ancestor = record;
     while (ancestor) {
       const ancestorAx = axByBackend.get(ancestor.backendNodeId);
       if (ancestor.attributes['aria-hidden'] === 'true' || Object.hasOwn(ancestor.attributes, 'hidden') ||
+          Object.hasOwn(ancestor.attributes, 'inert') ||
           (ancestorAx?.ignored === true && ancestorAx.ignoredReasons?.some(reason =>
-            ['notRendered', 'ariaHiddenElement', 'ariaHiddenSubtree'].includes(reason.name)))) {
+            ['notRendered', 'ariaHiddenElement', 'ariaHiddenSubtree', 'inertElement', 'inertSubtree'].includes(reason.name)))) {
         node.hidden = true;
         break;
       }

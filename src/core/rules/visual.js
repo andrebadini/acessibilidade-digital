@@ -75,6 +75,13 @@ function textContrast(snapshot, enhanced) {
     let incomplete = false;
     for (const node of candidates) {
       const observation = node?.contrast;
+      // Texto de componente que se declara inativo (aria-disabled) está fora do 1.4.3 se o componente
+      // estiver mesmo inativo (ACT afw4f7). A declaração sozinha não prova isso — o item 5.11.4 trata
+      // o mesmo caso como revisão —, então o texto não é acusado nem aprovado: fica em revisão.
+      if (ariaInactiveText(node, index)) {
+        incomplete = true;
+        continue;
+      }
       if (uncertainComposition(observation)) {
         incomplete = true;
         continue;
@@ -98,6 +105,11 @@ function textContrast(snapshot, enhanced) {
     ]);
     return result('passed', 'Todo o texto aplicável atende ao limite de contraste observado.');
   });
+}
+
+function ariaInactiveText(node, index) {
+  return [node, ...ancestorNodes(node, index).ancestors].some(current =>
+    normalizeText(attribute(current, 'aria-disabled')).toLowerCase() === 'true');
 }
 
 function inactiveText(node, index) {

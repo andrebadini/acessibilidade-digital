@@ -868,3 +868,29 @@ test('collectPage degrades blocked frame injection to a warning but propagates s
   } };
   await assert.rejects(collectPage(broken, 9, { executeScript: async () => [] }), /main snapshot failed/);
 });
+
+test('a subárvore com inert sai das regras de tecnologia assistiva como a de aria-hidden', () => {
+  const strings = ['#document', 'HTML', 'BODY', 'DIV', 'INPUT', 'inert', '', 'id', 'dentro', 'fora', 'https://example.test/'];
+  const s = value => strings.indexOf(value);
+  const snapshot = normalizeSnapshot({
+    domSnapshot: {
+      strings,
+      computedStyles: COMPUTED_STYLES,
+      documents: [{
+        documentURL: s('https://example.test/'),
+        nodes: {
+          parentIndex: [-1, 0, 1, 2, 3, 2],
+          nodeType: [9, 1, 1, 1, 1, 1],
+          nodeName: [s('#document'), s('HTML'), s('BODY'), s('DIV'), s('INPUT'), s('INPUT')],
+          backendNodeId: [1, 2, 3, 4, 5, 6],
+          attributes: [[], [], [], [s('inert'), s('')], [s('id'), s('dentro')], [s('id'), s('fora')]]
+        },
+        layout: { nodeIndex: [3, 4, 5], bounds: [[0, 0, 200, 40], [0, 0, 100, 20], [0, 50, 100, 20]] }
+      }]
+    },
+    axTree: { nodes: [] }
+  });
+  const byDomId = id => snapshot.nodes.find(node => node.attributes.id === id);
+  assert.equal(byDomId('dentro').hidden, true);
+  assert.equal(byDomId('fora').hidden, false);
+});

@@ -642,3 +642,54 @@ test('status messages pass only when observed and exposed with status semantics'
   ], { statusMessageNodeIds: ['second', 'first'] }));
   assert.deepEqual(ordered.targets.map(target => target.nodeId), ['first', 'second']);
 });
+
+// 1.2.0 — falsos positivos de formulário.
+
+test('autocomplete com qualificador webauthn depois da finalidade é válido (login com chave de acesso)', async () => {
+  for (const autocomplete of ['current-password webauthn', 'email webauthn', 'one-time-code webauthn']) {
+    const result = await evaluate('input-purpose', snapshot([
+      record('field', 'input', { attributes: { autocomplete } })
+    ]));
+    assert.equal(result.outcome, 'passed', autocomplete);
+    assert.deepEqual(result.targets, []);
+  }
+});
+
+test('campo nomeado só por title ou placeholder vira suspeita de associação, não falha', async () => {
+  const review = await evaluate('form-label-association', snapshot([
+    record('busca', 'input', { attributes: { type: 'search', placeholder: 'Buscar no portal' }, accessibleName: 'Buscar no portal' }),
+    record('cpf', 'input', { attributes: { type: 'text', title: 'CPF' }, accessibleName: 'CPF' })
+  ]));
+  assert.equal(review.outcome, 'cantTell');
+  assert.deepEqual(review.targets.map(item => item.nodeId), ['busca', 'cpf']);
+  assert.ok(review.targets.every(item => item.data.reason === 'missing-association'));
+  assert.ok(acceptedByReport(review));
+
+  // Campo sem nenhuma identificação continua falha, e a suspeita aparece nas limitações.
+  const mixed = await evaluate('form-label-association', snapshot([
+    record('nada', 'input', { attributes: { type: 'text' } }),
+    record('cpf', 'input', { attributes: { type: 'text', title: 'CPF' }, accessibleName: 'CPF' })
+  ]));
+  assert.equal(mixed.outcome, 'failed');
+  assert.deepEqual(mixed.targets.map(item => item.nodeId), ['nada']);
+  assert.match(mixed.limitations.join(' '), /1 campo\(s\) identificado\(s\) apenas por title ou placeholder/u);
+});
+
+test('rótulos implícitos e explícitos continuam associados depois da indexação linear', async () => {
+  const nodes = [
+    record('form', 'form', { children: ['wrap', 'l2', 'f2', 'l3'] }),
+    record('wrap', 'label', { parentId: 'form', children: ['f1', 'f1b'] }),
+    record('f1', 'input', { parentId: 'wrap' }),
+    record('f1b', 'input', { parentId: 'wrap' }),
+    record('l2', 'label', { parentId: 'form', attributes: { for: 'campo2' } }),
+    record('f2', 'input', { parentId: 'form', attributes: { id: 'campo2' } }),
+    record('l3', 'label', { parentId: 'form', attributes: { for: 'inexistente' } })
+  ];
+  const result = await evaluate('form-label-association', snapshot(nodes));
+  assert.equal(result.outcome, 'failed');
+  // O rótulo implícito nomeia só o primeiro controle de dentro; o segundo fica sem associação, e o
+  // rótulo que aponta para id inexistente é acusado.
+  assert.deepEqual(result.targets.map(item => [item.nodeId, item.data.reason]), [
+    ['f1b', 'missing-association'], ['l3', 'missing-idref']
+  ]);
+});

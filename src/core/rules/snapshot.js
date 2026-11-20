@@ -130,15 +130,17 @@ export function descendantsOf(node, index) {
   const descendants = [];
   const queue = [...node.children];
   const visited = new Set();
-  while (queue.length > 0) {
-    const id = String(queue.shift());
+  // Ponteiro em vez de shift(): shift() copia a fila inteira a cada passo, o que tornava quadrática a
+  // descida em seções com milhares de descendentes. A ordem de visita é a mesma.
+  for (let head = 0; head < queue.length; head += 1) {
+    const id = String(queue[head]);
     if (visited.has(id)) continue;
     visited.add(id);
     const child = index.get(id);
     if (!child) return null;
     descendants.push(child);
     if (!Array.isArray(child.children)) return null;
-    queue.push(...child.children);
+    for (const grandchild of child.children) queue.push(grandchild);
   }
   return descendants;
 }

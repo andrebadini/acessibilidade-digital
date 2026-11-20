@@ -77,8 +77,10 @@ function compatibleState(node, role, property, ariaName, roles, presence = false
 
 /** One bounded, value-safe projection shared by evidence, maps and reader previews. */
 export function projectElementAccessibility(node, indexes) {
+  // Só repassa como observação da árvore de acessibilidade o que o nó de fato trouxe dela: nome
+  // ausente (não coletado) é diferente de nome vazio (coletado e vazio).
   const text = computeAccessibleText(node, indexes, {
-    name: normalizedText(node?.accessibleName),
+    ...(typeof node?.accessibleName === 'string' ? { name: normalizedText(node.accessibleName) } : {}),
     description: normalizedText(node?.accessibleDescription),
   });
   const role = normalizedText(node?.axRole || node?.role || nodeAttribute(node, 'role') || nativeRole(node)).toLowerCase();

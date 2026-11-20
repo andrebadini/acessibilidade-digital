@@ -169,8 +169,10 @@ function exactStringArray(value, expected) {
   return expected.every((entry, index) => safeRead(value, String(index)) === entry);
 }
 
-function targetNodeIdForStructuralSelector(snapshot, selector) {
-  if (selector === AXE_TARGET_UNAVAILABLE || sanitizeAxeStructuralSelector(selector) !== selector) return null;
+// O índice de seletores estruturais depende só do instantâneo, não do achado: é montado uma vez por
+// normalização e reaproveitado por todas as ocorrências. Antes, cada ocorrência refazia o caminho de
+// todos os nós; com 256 ocorrências numa página de 12 mil nós isso passava de 20 s.
+function structuralSelectorIndex(snapshot) {
   const inspected = inspectArray(snapshot, 'nodes', 50_000);
   if (!inspected.valid || !inspected.readable || inspected.declaredLength > 50_000) return null;
   const byId = new Map();
@@ -231,6 +233,14 @@ function targetNodeIdForStructuralSelector(snapshot, selector) {
     matches.push(safeRead(node, 'nodeId'));
     selectorNodes.set(structural, matches);
   }
+  return selectorNodes;
+}
+
+function targetNodeIdForStructuralSelector(snapshot, selector, cache = new Map()) {
+  if (selector === AXE_TARGET_UNAVAILABLE || sanitizeAxeStructuralSelector(selector) !== selector) return null;
+  if (!cache.has('structural')) cache.set('structural', structuralSelectorIndex(snapshot));
+  const selectorNodes = cache.get('structural');
+  if (!selectorNodes) return null;
   const matches = selectorNodes.get(selector) ?? [];
   return matches.length === 1 ? matches[0] : null;
 }
@@ -258,21 +268,15 @@ function publishedFindingCounts(occurrences, resultType) {
   return { groups: groups.size, nodes: retained.length };
 }
 
-function correlatedTargetNodeId(options, { axeRuleId, mapping, frameId, selector }) {
+function correlatedTargetNodeId(options, { axeRuleId, mapping, frameId, selector }, cache) {
   if (frameId !== 0 || selector === AXE_TARGET_UNAVAILABLE || mapping?.targetScope === 'document') return null;
-  if (axeRuleId === 'target-size') return targetNodeIdForStructuralSelector(options.snapshot, selector);
-  return supplementalNodeForSelector(options.snapshot, selector);
+  if (axeRuleId === 'target-size') return targetNodeIdForStructuralSelector(options.snapshot, selector, cache);
+  return supplementalNodeForSelector(options.snapshot, selector, cache);
 }
 
-// Localization is independent of normative applicability. Only structural paths
-// from a complete, reciprocal top-document ancestry may link a signal to a node.
-function supplementalNodeForSelector(snapshot, selector) {
-  if (sanitizeAxeStructuralSelector(selector) !== selector) return null;
-  const tokens = selector.split(' > ').map(compound => {
-    const match = compound.match(/^(\*|[a-z][a-z0-9-]*)(?::(nth-child|nth-of-type)\(([1-9]\d{0,3})\))?$/u);
-    return match ? { tag: match[1], positionKind: match[2], position: Number(match[3]) } : null;
-  });
-  if (tokens.length > 12 || tokens.some(token => token === null)) return null;
+// Índice do documento de topo para a localização suplementar, montado uma vez por normalização.
+// `null` significa que o instantâneo não permite localizar nada (identificador inválido ou repetido).
+function supplementalIndex(snapshot) {
   const inspected = inspectArray(snapshot, 'nodes', 50_000);
   if (!inspected.valid || !inspected.readable || inspected.declaredLength > 50_000) return null;
   const byId = new Map();
@@ -291,47 +295,37 @@ function supplementalNodeForSelector(snapshot, selector) {
     const tag = safeRead(node, 'tagName');
     return typeof tag === 'string' && /^[a-z][a-z0-9-]*$/iu.test(tag) ? tag.toLowerCase() : null;
   };
-  const leafTag = tokens.at(-1).tag;
-  const matches = [];
-  for (const node of inspected.values) {
-    if (!tagOf(node) || (leafTag !== '*' && tagOf(node) !== leafTag)) continue;
-    const frame = inspectArray(node, 'framePath', 32);
-    if (!frame.valid || !frame.readable || frame.declaredLength > 32 ||
-      frame.values.some(part => typeof part !== 'string')) return null;
-    if (frame.values.length > 0 || (typeof safeRead(node, 'shadowHostId') === 'string' &&
-      typeof safeRead(node, 'shadowRootId') === 'string')) continue;
-    const compounds = [];
-    const visited = new Set();
-    let current = node;
-    let rooted = false;
-    while (current && visited.size < 512) {
-      const id = safeRead(current, 'nodeId');
-      if (visited.has(String(id)) || !exactStringArray(safeRead(current, 'framePath'), []) ||
-        safeRead(current, 'inShadowTree') === true || safeRead(current, 'shadowRootType')) break;
-      visited.add(String(id));
+  const documentNodeId = safeRead(safeRead(snapshot, 'document'), 'nodeId');
+  // Segmento de um nó dentro do pai (ou a raiz `html`); `null` interrompe a subida, como antes.
+  const segments = new Map();
+  const segmentOf = current => {
+    if (segments.has(current)) return segments.get(current);
+    const segment = (() => {
+      if (!exactStringArray(safeRead(current, 'framePath'), []) ||
+        safeRead(current, 'inShadowTree') === true || safeRead(current, 'shadowRootType')) return null;
       const tag = tagOf(current);
-      if (!tag) break;
+      if (!tag) return null;
+      const id = safeRead(current, 'nodeId');
       const parentId = safeRead(current, 'parentId');
       const parent = byId.get(String(parentId));
-      if (tag === 'html' && (parentId == null || String(parentId) === String(safeRead(safeRead(snapshot, 'document'), 'nodeId')))) {
-        compounds.unshift({ tag: 'html', childPosition: 1, position: 1 }); rooted = true; break;
+      if (tag === 'html' && (parentId == null || String(parentId) === String(documentNodeId))) {
+        return { tag: 'html', childPosition: 1, position: 1, root: true };
       }
-      if (!parent) break;
+      if (!parent) return null;
       const children = inspectArray(parent, 'children', 2_048);
-      if (!children.valid || !children.readable || children.declaredLength > 2_048) break;
+      if (!children.valid || !children.readable || children.declaredLength > 2_048) return null;
       const declaredChildren = childrenByParent.get(String(parentId)) ?? new Set();
       if (children.values.length !== declaredChildren.size ||
         new Set(children.values.map(String)).size !== declaredChildren.size ||
-        children.values.some(childId => !declaredChildren.has(String(childId)))) break;
+        children.values.some(childId => !declaredChildren.has(String(childId)))) return null;
       let childPosition = 0;
       let position = 0;
       let elements = 0;
       let sameTag = 0;
       let occurrences = 0;
-      let valid = true;
       for (const childId of children.values) {
         const child = byId.get(String(childId));
-        if (!child || String(safeRead(child, 'parentId')) !== String(parentId)) { valid = false; break; }
+        if (!child || String(safeRead(child, 'parentId')) !== String(parentId)) return null;
         const childTag = tagOf(child);
         if (childTag) elements += 1;
         if (childTag === tag) sameTag += 1;
@@ -339,15 +333,69 @@ function supplementalNodeForSelector(snapshot, selector) {
           occurrences += 1; childPosition = elements; position = sameTag;
         }
       }
-      if (!valid || occurrences !== 1 || childPosition === 0 || position === 0) break;
-      compounds.unshift({ tag, childPosition, position });
-      current = parent;
-    }
+      if (occurrences !== 1 || childPosition === 0 || position === 0) return null;
+      return { tag, childPosition, position, root: false, parent };
+    })();
+    segments.set(current, segment);
+    return segment;
+  };
+  // Situação de cada candidato: quadro inválido anula qualquer localização, quadro aninhado ou
+  // sombra é ignorado, ancestralidade sem raiz anula a localização (prova incompleta de unicidade).
+  const candidates = new Map();
+  const candidateOf = node => {
+    if (candidates.has(node)) return candidates.get(node);
+    const value = (() => {
+      const frame = inspectArray(node, 'framePath', 32);
+      if (!frame.valid || !frame.readable || frame.declaredLength > 32 ||
+        frame.values.some(part => typeof part !== 'string')) return { status: 'invalid' };
+      if (frame.values.length > 0 || (typeof safeRead(node, 'shadowHostId') === 'string' &&
+        typeof safeRead(node, 'shadowRootId') === 'string')) return { status: 'skip' };
+      const compounds = [];
+      const visited = new Set();
+      let current = node;
+      while (current && visited.size < 512) {
+        const id = safeRead(current, 'nodeId');
+        if (visited.has(String(id))) break;
+        visited.add(String(id));
+        const segment = segmentOf(current);
+        if (!segment) break;
+        compounds.unshift(segment);
+        if (segment.root) return { status: 'rooted', compounds };
+        current = segment.parent;
+      }
+      return { status: 'unrooted' };
+    })();
+    candidates.set(node, value);
+    return value;
+  };
+  return { nodes: inspected.values, tagOf, candidateOf };
+}
+
+// Localization is independent of normative applicability. Only structural paths
+// from a complete, reciprocal top-document ancestry may link a signal to a node.
+function supplementalNodeForSelector(snapshot, selector, cache = new Map()) {
+  if (sanitizeAxeStructuralSelector(selector) !== selector) return null;
+  const tokens = selector.split(' > ').map(compound => {
+    const match = compound.match(/^(\*|[a-z][a-z0-9-]*)(?::(nth-child|nth-of-type)\(([1-9]\d{0,3})\))?$/u);
+    return match ? { tag: match[1], positionKind: match[2], position: Number(match[3]) } : null;
+  });
+  if (tokens.length > 12 || tokens.some(token => token === null)) return null;
+  if (!cache.has('supplemental')) cache.set('supplemental', supplementalIndex(snapshot));
+  const index = cache.get('supplemental');
+  if (!index) return null;
+  const leafTag = tokens.at(-1).tag;
+  const matches = [];
+  for (const node of index.nodes) {
+    const tag = index.tagOf(node);
+    if (!tag || (leafTag !== '*' && tag !== leafTag)) continue;
+    const candidate = index.candidateOf(node);
+    if (candidate.status === 'invalid') return null;
+    if (candidate.status === 'skip') continue;
     // An unproven candidate is not proof that the remaining match is unique.
-    if (!rooted) return null;
-    const suffix = compounds.slice(-tokens.length);
-    if (suffix.length === tokens.length && tokens.every((token, index) => {
-      const segment = suffix[index];
+    if (candidate.status !== 'rooted') return null;
+    const suffix = candidate.compounds.slice(-tokens.length);
+    if (suffix.length === tokens.length && tokens.every((token, position) => {
+      const segment = suffix[position];
       return (token.tag === '*' || token.tag === segment.tag) &&
         (!token.positionKind || token.position === (token.positionKind === 'nth-child' ? segment.childPosition : segment.position));
     })) matches.push(safeRead(node, 'nodeId'));
@@ -523,6 +571,7 @@ export function normalizeAxeResults(input, options = {}) {
   const technicalSummary = summaryCounts(frames);
   const occurrences = [];
   const ruleById = new Map();
+  const correlationCache = new Map();
 
   for (const frame of frames) {
     const frameId = safeRead(frame, 'frameId');
@@ -544,7 +593,7 @@ export function normalizeAxeResults(input, options = {}) {
           const selector = selectorFromTarget(safeRead(node, 'target'));
           if (containsTruncationMetadata(node)) truncated = true;
           const correlatedNodeId = mapping
-            ? correlatedTargetNodeId(options, { axeRuleId, mapping, frameId, selector })
+            ? correlatedTargetNodeId(options, { axeRuleId, mapping, frameId, selector }, correlationCache)
             : null;
           const applicabilityEvidence = resultType === 'violations' && mapping
             ? derivedApplicability(options, { axeRuleId, mapping, pageId, frameId, selector, correlatedNodeId })

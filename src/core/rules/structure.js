@@ -21,6 +21,25 @@ import {
   target
 } from './snapshot.js';
 
+// Cada iframe é um documento próprio: tem a sua estrutura de cabeçalhos e as suas regiões. Misturar
+// documentos acusava `main` "duplicado" quando a página e um iframe tinham um cada, e salto de nível
+// quando o primeiro cabeçalho de um iframe vinha depois de um h2 da página.
+function documentKeyOf(node) {
+  const path = Array.isArray(node?.framePath) ? node.framePath.map(String).join('\u0000') : '';
+  return `${path}\u0001${node?.frameId ?? 'main'}`;
+}
+
+function groupByDocument(nodes) {
+  const groups = new Map();
+  for (const node of nodes) {
+    const key = documentKeyOf(node);
+    const group = groups.get(key) ?? [];
+    group.push(node);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
 function structuralResult(snapshot, evaluate) {
   const parts = snapshotParts(snapshot);
   if (!parts) return missingSnapshotResult();
@@ -95,7 +114,10 @@ function pageLanguage(snapshot) {
 
 function partLanguage(snapshot) {
   return structuralResult(snapshot, ({ nodes }) => {
-    const parts = nodes.filter(node => !isHidden(node) && hasAttribute(node, 'lang'));
+    // `lang=""` declara idioma desconhecido, o que é permitido (ACT de46e4 só se aplica a valor não
+    // vazio), e o `lang` do elemento `html` é o idioma da página, já avaliado no item 5.13.2.
+    const parts = nodes.filter(node => !isHidden(node) && tagOf(node) !== 'html' &&
+      normalizeText(attribute(node, 'lang')) !== '');
     if (parts.length === 0) {
       return result('inapplicable', 'Nenhuma parte com idioma próprio foi declarada.');
     }
@@ -120,13 +142,16 @@ function frameTitle(snapshot) {
   return structuralResult(snapshot, ({ nodes }) => {
     const frames = nodes.filter(node => !isHidden(node) && ['frame', 'iframe'].includes(tagOf(node)));
     if (frames.length === 0) return result('inapplicable', 'Não há frames na página observada.');
-    const failures = frames.filter(node => !normalizeText(attribute(node, 'title'))).map(node =>
+    // O nome acessível dado por aria-label ou aria-labelledby também identifica o frame (ACT cae760,
+    // WCAG 4.1.2); a ausência só é falha quando nem o título nem o nome acessível existem.
+    const failures = frames.filter(node => !normalizeText(attribute(node, 'title')) &&
+      !normalizeText(node?.accessibleName)).map(node =>
       target(node, 'Informe um título não vazio para este frame.', { reason: 'missing-frame-title' })
     );
     if (failures.length > 0) return result('failed', 'Há frames sem título.', failures);
     return result(
       'cantTell',
-      'Todos os frames possuem título; confirme se cada título identifica sua finalidade.',
+      'Todos os frames possuem título ou nome acessível; confirme se cada um identifica sua finalidade.',
       [],
       ['A qualidade do título do frame exige revisão humana.']
     );
@@ -198,15 +223,17 @@ function headingOrder(snapshot) {
       ]);
     }
     const failures = [];
-    let prior = observedHeadingLevel(headings[0]);
-    for (const node of headings.slice(1)) {
-      const level = observedHeadingLevel(node);
-      if (level > prior + 1) {
-        failures.push(target(node, 'Evite saltar níveis ao aprofundar a estrutura de cabeçalhos.', {
-          reason: 'heading-level-skip', previousLevel: prior, level
-        }));
+    for (const documentHeadings of groupByDocument(headings)) {
+      let prior = observedHeadingLevel(documentHeadings[0]);
+      for (const node of documentHeadings.slice(1)) {
+        const level = observedHeadingLevel(node);
+        if (level > prior + 1) {
+          failures.push(target(node, 'Evite saltar níveis ao aprofundar a estrutura de cabeçalhos.', {
+            reason: 'heading-level-skip', previousLevel: prior, level
+          }));
+        }
+        prior = level;
       }
-      prior = level;
     }
     if (failures.length > 0) {
       return result('failed', 'A estrutura contém saltos ascendentes de nível de cabeçalho.', failures);
@@ -319,11 +346,11 @@ function uniqueLandmarks(snapshot) {
     }
     const singletonRoles = new Set(['banner', 'contentinfo', 'main']);
     const counts = new Map();
+    const countKey = node => `${documentKeyOf(node)}\u0002${roleOf(node)}`;
     for (const node of candidates) {
-      const role = roleOf(node);
-      if (singletonRoles.has(role)) counts.set(role, (counts.get(role) ?? 0) + 1);
+      if (singletonRoles.has(roleOf(node))) counts.set(countKey(node), (counts.get(countKey(node)) ?? 0) + 1);
     }
-    const failures = candidates.filter(node => (counts.get(roleOf(node)) ?? 0) > 1).map(node =>
+    const failures = candidates.filter(node => (counts.get(countKey(node)) ?? 0) > 1).map(node =>
       target(node, 'Mantenha apenas uma região deste tipo na página.', {
         reason: 'duplicate-unique-landmark', role: roleOf(node)
       })
@@ -345,10 +372,10 @@ function landmarkUniqueNames(snapshot) {
     }
     const groups = new Map();
     for (const node of candidates) {
-      const role = roleOf(node);
-      const group = groups.get(role) ?? [];
+      const key = `${documentKeyOf(node)}\u0002${roleOf(node)}`;
+      const group = groups.get(key) ?? [];
       group.push(node);
-      groups.set(role, group);
+      groups.set(key, group);
     }
     const failing = new Set();
     for (const group of groups.values()) {
@@ -390,6 +417,22 @@ function listSemantics(snapshot) {
         ancestorNodes(node, index).ancestors.some(parent => listRole(parent) === 'list'))
     ));
     if (candidates.length === 0) return result('inapplicable', 'Não há listas observáveis.');
+    // Índices por documento montados uma vez: antes, cada item com id varria a página inteira duas
+    // vezes (dono por aria-owns e unicidade do id), e uma lista grande custava segundos.
+    const documentOf = node => `${node.frameId ?? 'main'}\u0000${JSON.stringify(node.framePath ?? [])}`;
+    const ownersByReference = new Map();
+    const idCounts = new Map();
+    for (const candidate of nodes) {
+      const key = documentOf(candidate);
+      const id = attribute(candidate, 'id');
+      if (id !== undefined) idCounts.set(`${key}\u0001${id}`, (idCounts.get(`${key}\u0001${id}`) ?? 0) + 1);
+      if (isHidden(candidate) || !hasAttribute(candidate, 'aria-owns')) continue;
+      for (const token of new Set((attribute(candidate, 'aria-owns') || '').split(/\s+/u))) {
+        const owners = ownersByReference.get(`${key}\u0001${token}`) ?? [];
+        owners.push(candidate);
+        ownersByReference.set(`${key}\u0001${token}`, owners);
+      }
+    }
     const failures = [];
     let incomplete = false;
     for (const node of candidates) {
@@ -403,13 +446,10 @@ function listSemantics(snapshot) {
       }
       if (role === 'listitem') {
         const id = attribute(node, 'id');
-        const sameDocument = candidate => (candidate.frameId ?? 'main') === (node.frameId ?? 'main') &&
-          JSON.stringify(candidate.framePath ?? []) === JSON.stringify(node.framePath ?? []);
-        const owners = id ? nodes.filter(owner => !isHidden(owner) && sameDocument(owner) &&
-          (attribute(owner, 'aria-owns') || '').split(/\s+/u).includes(id)) : [];
+        const referenceKey = `${documentOf(node)}\u0001${id}`;
+        const owners = id ? ownersByReference.get(referenceKey) ?? [] : [];
         if (owners.some(owner => listRole(owner) === 'list')) {
-          const matches = nodes.filter(candidate => sameDocument(candidate) && attribute(candidate, 'id') === id);
-          if (owners.length !== 1 || matches.length !== 1) incomplete = true;
+          if (owners.length !== 1 || (idCounts.get(referenceKey) ?? 0) !== 1) incomplete = true;
           continue;
         }
         const chain = ancestorNodes(node, index);
@@ -429,8 +469,11 @@ function listSemantics(snapshot) {
   });
 }
 
+const TABLE_ROLES = new Set(['grid', 'table', 'treegrid']);
+const PRESENTATIONAL_ROLES = new Set(['none', 'presentation']);
+
 function isTable(node) {
-  return tagOf(node) === 'table' || ['grid', 'table'].includes(roleOf(node));
+  return tagOf(node) === 'table' || TABLE_ROLES.has(roleOf(node));
 }
 
 function isCell(node) {
@@ -438,29 +481,47 @@ function isCell(node) {
     ['cell', 'columnheader', 'rowheader'].includes(roleOf(node));
 }
 
+// Tabela de leiaute marcada com role="presentation" ou "none" é a técnica correta para quem usa
+// tabela só para posicionar conteúdo (item 5.6.2): ela e as células que ela possui não são tabela de
+// dados, e o item 5.6.1 trata apenas de tabelas de dados.
+function isPresentationalTable(node) {
+  return tagOf(node) === 'table' && PRESENTATIONAL_ROLES.has(roleOf(node));
+}
+
+function nearestTable(node, index) {
+  const chain = ancestorNodes(node, index);
+  return { table: chain.ancestors.find(isTable) ?? null, complete: chain.complete };
+}
+
+function insidePresentationalTable(node, index) {
+  const { table } = nearestTable(node, index);
+  return Boolean(table && isPresentationalTable(table));
+}
+
 function tableSemantics(snapshot) {
   return structuralResult(snapshot, ({ nodes }) => {
-    const candidates = nodes.filter(node => !isHidden(node) && (isTable(node) || isCell(node)));
-    if (candidates.length === 0) return result('inapplicable', 'Não há tabelas observáveis.');
     const index = nodeIndex(nodes);
+    const candidates = nodes.filter(node => !isHidden(node) && (isTable(node) || isCell(node)) &&
+      !isPresentationalTable(node) && !(isCell(node) && insidePresentationalTable(node, index)));
+    if (candidates.length === 0) return result('inapplicable', 'Não há tabelas observáveis.');
     const failures = [];
     let incomplete = false;
     for (const node of candidates) {
-      if (isCell(node) && ['none', 'presentation'].includes(roleOf(node))) {
+      if (isCell(node) && PRESENTATIONAL_ROLES.has(roleOf(node))) {
         failures.push(target(node, 'Preserve a semântica desta célula de tabela.', {
           reason: 'suppressed-table-cell-semantics'
         }));
         continue;
       }
-      if (tagOf(node) === 'table' && roleOf(node) && !['grid', 'table'].includes(roleOf(node))) {
+      if (tagOf(node) === 'table' && roleOf(node) && !TABLE_ROLES.has(roleOf(node))) {
         failures.push(target(node, 'Preserve a semântica de tabela deste elemento.', {
           reason: 'invalid-table-role'
         }));
       }
       if (isCell(node)) {
-        const chain = ancestorNodes(node, index);
-        if (!chain.complete) incomplete = true;
-        else if (!chain.ancestors.some(isTable)) {
+        const { table, complete } = nearestTable(node, index);
+        if (!complete) incomplete = true;
+        else if (!table) {
           failures.push(target(node, 'Associe esta célula a uma tabela semântica.', {
             reason: 'cell-outside-table'
           }));
@@ -490,11 +551,11 @@ function enclosingTable(node, index) {
 
 function tableHeaders(snapshot) {
   return structuralResult(snapshot, ({ nodes }) => {
+    const index = nodeIndex(nodes);
     const cells = nodes.filter(node => !isHidden(node) &&
-      (tagOf(node) === 'td' || roleOf(node) === 'cell'));
+      (tagOf(node) === 'td' || roleOf(node) === 'cell') && !insidePresentationalTable(node, index));
     if (cells.length === 0) return result('inapplicable', 'Não há células de dados para associar a cabeçalhos.');
     const ids = domIdIndex(nodes);
-    const index = nodeIndex(nodes);
     const failures = [];
     let incomplete = false;
     for (const cell of cells) {

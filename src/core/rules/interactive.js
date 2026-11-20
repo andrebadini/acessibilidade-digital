@@ -157,12 +157,17 @@ function genericLinkName(value) {
   return GENERIC_LINK_NAMES.has(normalizedLabelText(value));
 }
 
+// O aviso vale no idioma da página: português, inglês e espanhol são os observados em portais públicos.
+const NEW_WINDOW_PHRASES = Object.freeze([
+  'nova aba', 'nova guia', 'nova janela', 'abre em nova aba', 'abre em nova guia',
+  'abre em nova janela', 'abrira em nova aba', 'abrira em nova guia', 'abrira em nova janela',
+  'new tab', 'new window', 'nueva pestaña', 'nueva ventana'
+]);
+
 function hasNewWindowWarning(value) {
   const name = normalizedLabelText(value);
   if (!name || UNAVAILABLE_TEXT.has(name)) return false;
-  return ['nova aba', 'nova guia', 'nova janela', 'abre em nova aba', 'abre em nova guia',
-    'abre em nova janela', 'abrira em nova aba', 'abrira em nova guia', 'abrira em nova janela']
-    .some(phrase => name.includes(phrase));
+  return NEW_WINDOW_PHRASES.some(phrase => name.includes(phrase));
 }
 
 function newWindowWarning(snapshot) {
@@ -194,7 +199,12 @@ function newWindowWarning(snapshot) {
         !UNAVAILABLE_TEXT.has(normalizeText(node.accessibleName));
       const adjacentKnown = hasOwn(node, 'adjacentNewWindowWarning') &&
         typeof node.adjacentNewWindowWarning === 'boolean';
-      if ((nameKnown && hasNewWindowWarning(node.accessibleName)) || node.adjacentNewWindowWarning === true) continue;
+      // A descrição acessível (aria-describedby ou title) também informa a pessoa antes de ela ativar o
+      // link; ignorá-la acusava falha num aviso que o leitor de tela anuncia.
+      const descriptionWarns = typeof node.accessibleDescription === 'string' &&
+        hasNewWindowWarning(node.accessibleDescription);
+      if ((nameKnown && hasNewWindowWarning(node.accessibleName)) || descriptionWarns ||
+        node.adjacentNewWindowWarning === true) continue;
       if (!nameKnown || !adjacentKnown) {
         incomplete.push(target(node, 'Complete a observação do aviso acessível de nova janela ou guia.', {
           reason: 'new-window-warning-observation-incomplete', behavior,
@@ -222,23 +232,32 @@ function accessibleComponentName(snapshot) {
     if (components.length === 0) return result('inapplicable', 'Não há componentes aplicáveis.');
     const ids = domIdIndex(nodes);
     const failures = [];
+    const review = [];
     let incomplete = false;
     for (const node of components) {
       const invalid = invalidReferences(node, ['aria-labelledby'], ids);
-      if (invalid) {
-        failures.push(target(node, 'Corrija a referência usada para nomear este componente.', {
-          ...invalid,
-          attribute: 'aria-labelledby'
-        }));
-      } else if (!hasOwn(node, 'accessibleName')) {
+      const referenceTarget = () => target(node, 'Corrija a referência usada para nomear este componente.', {
+        ...invalid,
+        attribute: 'aria-labelledby'
+      });
+      if (!hasOwn(node, 'accessibleName')) {
         incomplete = true;
+        if (invalid) review.push(referenceTarget());
       } else if (!normalizeText(node.accessibleName)) {
-        failures.push(target(node, 'Forneça um nome acessível para este componente.', {
+        failures.push(invalid ? referenceTarget() : target(node, 'Forneça um nome acessível para este componente.', {
           reason: 'missing-accessible-name'
         }));
+      } else if (invalid) {
+        // O navegador ignora o id ausente e usa o primeiro id repetido: o componente TEM nome
+        // acessível, e o item 5.13.10 pede nome. Se o nome calculado é o pretendido, só a pessoa
+        // que revisa sabe — por isso é suspeita, não falha.
+        review.push(referenceTarget());
       }
     }
     if (failures.length > 0) return result('failed', 'Há componentes sem nome acessível válido.', failures);
+    if (review.length > 0) return result('cantTell',
+      'Há componentes com nome acessível calculado a partir de referência ausente ou repetida; confirme se o nome anunciado é o pretendido.',
+      review, ['A referência quebrada não impede o cálculo do nome; a correspondência com o rótulo pretendido exige revisão humana.']);
     if (incomplete) return result('cantTell', 'O nome acessível de um componente não foi coletado.', [], [
       'Colete o nome acessível calculado de todos os componentes.'
     ]);
@@ -246,9 +265,18 @@ function accessibleComponentName(snapshot) {
   });
 }
 
+// Papéis cujo nome não vem do conteúdo (ARIA 1.2): o texto visível deles é valor, opção ou
+// conteúdo digitado, não rótulo. O ACT 2ee8b8 só se aplica a papéis que recebem nome do conteúdo;
+// comparar o valor de uma caixa de combinação customizada com o rótulo acusava falha inexistente.
+const NAME_NOT_FROM_CONTENT_ROLES = new Set([
+  'combobox', 'grid', 'listbox', 'menu', 'menubar', 'meter', 'progressbar', 'radiogroup',
+  'scrollbar', 'searchbox', 'slider', 'spinbutton', 'tablist', 'textbox', 'toolbar', 'tree', 'treegrid'
+]);
+
 function visibleLabelInName(snapshot) {
   return interactiveResult(snapshot, ({ nodes }) => {
-    const candidates = nodes.filter(node => isObservedComponent(node) && normalizeText(node?.visibleText));
+    const candidates = nodes.filter(node => isObservedComponent(node) && normalizeText(node?.visibleText) &&
+      !NAME_NOT_FROM_CONTENT_ROLES.has(controlRole(node)));
     if (candidates.length === 0) {
       return result('inapplicable', 'Não há componentes com rótulo visível aplicável.');
     }
@@ -284,7 +312,13 @@ function nativeElements(snapshot) {
     const components = nodes.filter(isObservedComponent);
     if (components.length === 0) return result('inapplicable', 'Não há componentes aplicáveis.');
     const custom = components.filter(node => !isNativeControl(node));
-    if (custom.length === 0) return result('passed', 'Todos os componentes observados usam elementos nativos.');
+    // A coleta só reconhece componente que declara semântica (nativo ou papel ARIA). Um `div` com
+    // clique e sem papel não aparece aqui, e é exatamente o caso que o item 5.13.11 quer evitar: por
+    // isso a ausência observada de componentes customizados não aprova o item.
+    if (custom.length === 0) return result('cantTell',
+      'Os componentes reconhecidos usam elementos nativos; confirme que não há controles feitos com elementos genéricos sem semântica.', [], [
+        'Elementos genéricos com clique e sem papel declarado não são reconhecidos como componentes pela coleta. Percorra a página com o mouse e o teclado para encontrá-los.'
+      ]);
     return result(
       'cantTell',
       'Há componentes customizados; confirme se um elemento nativo atenderia à finalidade.',
@@ -387,7 +421,9 @@ function customComponentSemantics(snapshot) {
         ? result('cantTell', 'A compatibilidade entre função e interação não pôde ser determinada.', [], [
           'Colete o estado interativo ou a função calculada na árvore de acessibilidade.'
         ])
-        : result('passed', 'Os componentes customizados observados possuem função e referências válidas.');
+        : result('cantTell', 'Os componentes customizados observados possuem função e referências válidas; estados, propriedades e valores e suas alterações não foram verificados.', [], [
+          'O item 5.13.12 exige também estados, propriedades e valores determinados programaticamente, inclusive quando mudam. Opere cada componente e confirme que o leitor de tela anuncia essas mudanças.'
+        ]);
   });
 }
 

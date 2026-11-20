@@ -78,7 +78,14 @@ function textFromContents(node, index, allowHidden, visiting = new Set()) {
   const nextVisiting = new Set(visiting);
   nextVisiting.add(node);
 
-  const ownText = normalizeText(node.text);
+  // No instantâneo normalizado, o `text` de um elemento é o texto AGREGADO de toda a subárvore
+  // (inclusive de descendentes ocultos), e o texto de verdade vive nos nós `#text` filhos. Somar os
+  // dois repetia cada palavra ("Oi Oi Oi") e trazia de volta texto com aria-hidden; ali, só os
+  // filhos contam. Os índices legados (Map/objeto), em que cada nó guarda só o próprio texto, seguem
+  // como antes.
+  const aggregateText = isSnapshotIndexes(index) && tagOf(node) !== '#text' &&
+    Array.isArray(node.children) && node.children.length > 0;
+  const ownText = aggregateText ? '' : normalizeText(node.text);
   const childText = Array.isArray(node.children)
     ? node.children.map(child => {
       const childNode = child && typeof child === 'object' ? child : findByNodeId(index, child);
@@ -120,6 +127,14 @@ function axText(axNode, property) {
     return normalizeText(candidate.value);
   }
   return '';
+}
+
+/** A árvore de acessibilidade informou este campo (mesmo vazio)? */
+function axProvided(axNode, property) {
+  if (!axNode || typeof axNode !== 'object') return false;
+  const candidate = axNode[property];
+  return typeof candidate === 'string' ||
+    Boolean(candidate && typeof candidate === 'object' && typeof candidate.value === 'string');
 }
 
 function resolveReferences(ids, index, visiting) {
@@ -223,7 +238,11 @@ function fallbackDescription(node, index, finalName) {
 export function computeAccessibleText(node, index, axNode) {
   const axName = axText(axNode, 'name');
   const axDescription = axText(axNode, 'description');
-  const fallback = fallbackName(node, index);
+  // Nome vazio informado pela árvore de acessibilidade é o que o leitor de tela anuncia (nada): é
+  // uma observação, não uma lacuna. Recalcular pelo DOM nesse caso inventava nome a partir de texto
+  // com aria-hidden ou de ícone, e o mapa mostrava um nome que o leitor de tela não fala.
+  const axNameObserved = axProvided(axNode, 'name') && axName === '';
+  const fallback = axNameObserved ? { value: '', source: 'accessibility-tree' } : fallbackName(node, index);
   const name = axName || fallback.value;
   const description = fallbackDescription(node, index, name);
   // O nome acessível e a descrição são o que o relatório anuncia, e nascem de atributos do autor
@@ -236,7 +255,7 @@ export function computeAccessibleText(node, index, axNode) {
   // em qualquer chamador, e a prosa legítima continua preservada porque o portão de valor é o mesmo.
   return {
     name: redactSensitiveText(redactCredentialLabelTail(name)),
-    nameSource: axName ? 'accessibility-tree' : fallback.source,
+    nameSource: axName || axNameObserved ? 'accessibility-tree' : fallback.source,
     description: redactSensitiveText(redactCredentialLabelTail(axDescription || description.value)),
     descriptionSource: axDescription ? 'accessibility-tree' : description.source
   };
