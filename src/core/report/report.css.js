@@ -131,6 +131,7 @@ td.num,th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
 .answer--não-conforme{color:var(--fail)}.answer--conforme{color:var(--ok)}
 .answer__note{display:block;font-size:13px;color:var(--ink-2);font-weight:400}
 .review-thumb-figure{margin:0;display:grid;gap:4px;font-size:13px}
+.review-table td:first-child,.review-table th:first-child{white-space:nowrap}
 .review-thumb{display:block;max-width:180px;height:auto;border:1px solid var(--line);border-radius:4px;background:#fff}
 .tab-finding{margin:12px 0 0;padding:12px 14px;border-left:4px solid var(--fail);background:var(--fail-bg);border-radius:var(--radius-s)}
 .map-card{margin-top:8px;padding:16px 0;border-top:1px solid var(--line)}
@@ -204,7 +205,7 @@ h4{break-after:avoid}
 .priority__title{font-size:10.5pt}
 .priority__fix{font-size:9.5pt}
 .card-stack{gap:10px}
-.finding-card{padding:10px 14px;break-inside:auto}
+.finding-card{padding:10px 14px;break-inside:avoid}
 .finding-card__title,.finding-card .pill-row,.finding-card__facts{break-inside:avoid;break-after:avoid}
 .suspect-card{padding:8px 12px;break-inside:avoid}
 .suspect-card p{font-size:9.5pt;margin:3px 0}
@@ -225,6 +226,8 @@ h4{break-after:avoid}
 table{font-size:9pt}
 th,td{padding:4px 6px}
 thead{display:table-header-group}
+.matrix-summary td,.matrix-summary tbody th,.matrix-failed td,.matrix-failed tbody th,.columns-list li{overflow-wrap:normal}
+thead th{overflow-wrap:normal}
 tr{break-inside:avoid}
 .table-scroll{overflow:visible}
 .review-thumb{max-width:40mm}
@@ -244,4 +247,4 @@ tr{break-inside:avoid}
 `;
 
 // Atualizado sempre que a folha muda (veja `scripts/report-css-hash.mjs`).
-export const REPORT_CSS_CSP_HASH = 'sha256-nTvyIq9T/c2p1A1RxR2AVWQ8BHYEofF9qtYyFcb+Ds4=';
+export const REPORT_CSS_CSP_HASH = 'sha256-1s0JraL91v2udICS+/slKXoKSN3sQ1bIjjLMhz0Rk30=';

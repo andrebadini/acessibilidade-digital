@@ -28,6 +28,8 @@ function sectionOf(html) {
   return html.slice(start, end);
 }
 
+// No arquivo entregue as linhas da leitura por Tab usam `data-report-tab-*` (e não os atributos da
+// verificação guiada), para que a tela do relatório e a verificação guiada não se confundam na página.
 function renderDelivered(model, view, forPrint) {
   return renderHtmlReport(model, { reportView: view, forPrint });
 }
@@ -40,10 +42,10 @@ test('o HTML e o PDF entregues mostram a seção, o progresso e as linhas respon
     assert.ok(html.includes('3 de 3 conferidos'));
     assert.ok(html.includes(TAB_READING_QUESTION));
     // Uma linha por ponto respondido, com a resposta no atributo que o teste seguinte usa como âncora.
-    assert.equal((html.match(/data-tab-reading-row=/gu) ?? []).length, 3);
-    assert.equal((html.match(/data-tab-reading-answer="conforme"/gu) ?? []).length, 1);
-    assert.equal((html.match(/data-tab-reading-answer="não conforme"/gu) ?? []).length, 1);
-    assert.equal((html.match(/data-tab-reading-answer="não foi possível determinar"/gu) ?? []).length, 1);
+    assert.equal((html.match(/data-report-tab-row=/gu) ?? []).length, 3);
+    assert.equal((html.match(/data-report-tab-answer="conforme"/gu) ?? []).length, 1);
+    assert.equal((html.match(/data-report-tab-answer="não conforme"/gu) ?? []).length, 1);
+    assert.equal((html.match(/data-report-tab-answer="não foi possível determinar"/gu) ?? []).length, 1);
     assert.ok(html.includes('O que deveria dizer:'));
     assert.ok(html.includes('Campo de busca, caixa de texto'));
     // A frase da resposta é a mesma da caixa colorida da verificação guiada: nesta seção o rótulo técnico
@@ -79,7 +81,7 @@ test('cada linha do documento entregue traz o recorte do elemento, contornado, s
 test('o documento entregue mostra só as linhas respondidas, com a contagem do total', async () => {
   const { model, view } = await tabReadingReport({ answers: [{ nodeId: 'n-tab-2', answer: 'não conforme' }] });
   const section = sectionOf(renderHtmlReport(model, { reportView: view, forPrint: true }));
-  assert.equal((section.match(/data-tab-reading-row=/gu) ?? []).length, 1);
+  assert.equal((section.match(/data-report-tab-row=/gu) ?? []).length, 1);
   assert.ok(section.includes('occ-tab-n-tab-2'));
   assert.ok(section.includes('1 de 3 conferidos'));
 });

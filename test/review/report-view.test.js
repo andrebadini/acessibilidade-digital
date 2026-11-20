@@ -1225,7 +1225,10 @@ test('renderer never mutates the immutable report view and never exposes raw che
   const root = renderReportView({ view, document: new Document(), onExport() {} });
   assert.deepEqual(view, before);
   assert.doesNotMatch(root.textContent, /\["page-1","audita-core","keyboard-focus-trap"\]/u);
-  assert.doesNotMatch(JSON.stringify(root.dataset), /capability|attempt|revision|lease|tab|window|document/iu);
+  // Só a revisão do modelo fica num atributo (não é texto legível); nada da sessão aparece.
+  const { reportModelRevision, ...dataset } = root.dataset;
+  assert.equal(reportModelRevision, '1');
+  assert.doesNotMatch(JSON.stringify(dataset), /capability|attempt|revision|lease|tab|window|document/iu);
 });
 
 test('o cartão mostra os critérios WCAG do item em texto, sem painel de filtros', async () => {

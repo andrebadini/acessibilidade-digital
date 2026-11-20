@@ -563,12 +563,17 @@ function evidenceFiche(document, evidence, number, view, images) {
     facts.append(row);
   }
   card.append(facts);
-  if (evidenceDownloadTarget(evidence)) {
-    const button = element(document, 'button', 'Baixar imagem (PNG)', 'button button--secondary');
+  // Sem arquivo próprio (recorte da captura integral), o arquivo a baixar é o da página inteira de onde
+  // o recorte saiu: os bytes guardados, sem contorno.
+  const source = evidenceDownloadTarget(evidence) ? evidence
+    : view.technicalEvidence.find(candidate => candidate.kind === 'full-page' && candidate.evidenceId === evidence.fullPageEvidenceId &&
+      evidenceDownloadTarget(candidate)) ?? null;
+  if (source) {
+    const button = element(document, 'button', source === evidence ? 'Baixar imagem (PNG)' : 'Baixar a captura da página inteira (PNG)', 'button button--secondary');
     button.setAttribute('type', 'button');
-    button.setAttribute('data-evidence-download', evidence.evidenceId);
+    button.setAttribute('data-evidence-download', source.evidenceId);
     button.addEventListener('click', () => {
-      if (!downloadEvidencePng(document, evidence)) button.disabled = true;
+      if (!downloadEvidencePng(document, source)) button.disabled = true;
     });
     card.append(button);
   }
@@ -699,6 +704,9 @@ export function renderReportView({ view, document, onExport, onHighlightIntent =
     typeof onExport !== 'function' || ![null, 'function'].includes(onHighlightIntent === null ? null : typeof onHighlightIntent)) denied();
   const root = document.createElement('div');
   root.setAttribute('class', 'report-view report');
+  // A revisão do modelo não é texto legível (1.2.0), mas a tela continua dizendo qual revisão mostra:
+  // é por ela que a atualização depois de uma resposta é conferida.
+  root.setAttribute('data-report-model-revision', String(view.modelRevision));
   const evidenceOnlyMessage = onHighlightIntent !== null ? null
     : hasAttachedCopyReloadedLimitation(view.executive.limitations) ? ATTACHED_COPY_EVIDENCE_ONLY_MESSAGE : GENERIC_EVIDENCE_ONLY_MESSAGE;
   // Uma captura integral para muitos recortes: o registro das imagens é o do documento, o mesmo da

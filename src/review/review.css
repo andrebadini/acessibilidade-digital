@@ -327,6 +327,7 @@ td.num,th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
 .answer--não-conforme{color:var(--fail)}.answer--conforme{color:var(--ok)}
 .answer__note{display:block;font-size:13px;color:var(--ink-2);font-weight:400}
 .review-thumb-figure{margin:0;display:grid;gap:4px;font-size:13px}
+.review-table td:first-child,.review-table th:first-child{white-space:nowrap}
 .review-thumb{display:block;max-width:180px;height:auto;border:1px solid var(--line);border-radius:4px;background:#fff}
 .tab-finding{margin:12px 0 0;padding:12px 14px;border-left:4px solid var(--fail);background:var(--fail-bg);border-radius:var(--radius-s)}
 .map-card{margin-top:8px;padding:16px 0;border-top:1px solid var(--line)}
@@ -412,4 +413,6 @@ summary:focus-visible, button:focus-visible, a:focus-visible, [tabindex]:focus-v
   .report-section { box-shadow: none; border: 0; padding: 0; }
   .finding-card, .suspect-card, .priority, .example, .map-figure, tr { break-inside: avoid; }
   thead { display: table-header-group; }
+  /* Palavra inteira nas tabelas impressas: com `overflow-wrap: anywhere` a coluna estreita partia palavras. */
+  .matrix-summary td, .matrix-summary th, .matrix-failed td, .matrix-failed th, .columns-list li, thead th { overflow-wrap: normal; }
 }

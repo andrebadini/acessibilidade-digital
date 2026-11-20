@@ -9,7 +9,6 @@
 
 import { NBR17225_ITEMS } from '../normative/nbr17225.js';
 import { CONSUMER_ACCESSIBILITY_FIXED_BASIS } from '../legal/consumer-basis.js';
-import { WCAG22_LEVELS } from '../normative/wcag22.js';
 import { accessibilityGuidance, recordedLabelComparisons } from './plain-language-guidance.js';
 import { IMPACT_LABELS } from './impact-labels.js';
 import { EVIDENCE_TREATMENTS_V1, GUIDED_REVIEW_TREATMENT_V1, EVIDENCE_FICHE_TREATMENT_V1 } from './evidence-treatment.js';
@@ -233,19 +232,26 @@ function elementEvidenceFor(occurrence, evidenceById) {
   return null;
 }
 
+// Limitações que mudam o que o resultado significa (modo de captura, cópia recarregada, observação
+// passiva) vêm primeiro: a lista curta corta o resto, e estas não podem cair no corte.
+const PRIORITY_LIMITATION_CODES = Object.freeze([
+  'ATTACHED_COPY_RELOADED', 'DYNAMIC_PROBES_OMITTED_PASSIVE', 'PIXEL_CAPTURE_OMITTED', 'FULL_PAGE_CAPTURE_OMITTED',
+  'FULL_PAGE_CAPTURE_NOT_ATTEMPTED',
+]);
+
 function limitationLines(executive) {
   const clauses = [...(executive.limitationClauses ?? [])];
-  const bodies = listedLimitations(executive.limitations ?? []).map(value => {
-    const match = /^[A-Z][A-Z0-9_]{2,}:\s+(.*)$/su.exec(value);
-    return firstSentence(match ? match[1] : value, 180);
-  });
+  const entries = listedLimitations(executive.limitations ?? []).map((value, index) => {
+    const match = /^([A-Z][A-Z0-9_]{2,}):\s+(.*)$/su.exec(value);
+    const priority = match ? PRIORITY_LIMITATION_CODES.indexOf(match[1]) : -1;
+    // A frase inteira (até um teto): algumas limitações declaram um efeito na segunda frase, como o
+    // redimensionamento momentâneo da área de captura na observação passiva.
+    return { text: clip(match ? match[2] : value, 420), rank: priority < 0 ? 100 + index : priority };
+  }).sort((left, right) => left.rank - right.rank);
   const lines = [];
-  const passive = clauses.some(line => line.startsWith('Observação passiva'));
-  for (const line of [...clauses, ...bodies]) {
-    // A ressalva única do documento já diz que não é declaração de conformidade, e a cláusula da
-    // observação passiva já resume a frase longa do mesmo diagnóstico.
+  for (const line of [...clauses, ...entries.map(entry => entry.text)]) {
+    // A ressalva única do documento já diz que não é declaração de conformidade.
     if (/não constitui declaração de conformidade/u.test(line)) continue;
-    if (passive && line.startsWith('A página foi observada sem navegação')) continue;
     if (!line || lines.some(known => known === line || known.startsWith(line) || line.startsWith(known))) continue;
     lines.push(line);
   }
@@ -719,7 +725,7 @@ function reviewTree(data, view, options) {
     h('div', { class: 'table-scroll', role: 'region', 'aria-label': 'Respostas registradas na leitura por Tab', tabindex: '0' },
       h('table', { class: 'review-table' },
         h('thead', {}, h('tr', {}, ['Parada', 'Elemento', 'Resposta', 'Quem e quando'].map(title => h('th', { scope: 'col' }, title)))),
-        h('tbody', {}, review.tabRows.map(row => h('tr', { 'data-tab-reading-row': row.occurrenceId, 'data-tab-reading-answer': row.answer },
+        h('tbody', {}, review.tabRows.map(row => h('tr', { 'data-report-tab-row': row.occurrenceId, 'data-report-tab-answer': row.answer },
           h('td', {}, `Tab ${row.number}`),
           h('td', {}, h('figure', { class: 'review-thumb-figure' }, tabThumb(row),
             h('figcaption', {}, row.name ? `${row.kind ?? 'elemento'} “${row.name}”` : `${row.kind ?? 'elemento'} sem nome`))),
@@ -867,4 +873,4 @@ export function evidenceGalleryEntry(evidence) {
   return { label, selector: shortSelector(evidence.selector?.css), treatment: EVIDENCE_FICHE_TREATMENT_V1 };
 }
 
-export { mediaFor as leanEvidenceMedia, itemAnchor as leanItemAnchor, NO_ITEM as LEAN_NO_ITEM, WCAG22_LEVELS as LEAN_WCAG_LEVELS };
+export { mediaFor as leanEvidenceMedia, itemAnchor as leanItemAnchor, NO_ITEM as LEAN_NO_ITEM };
