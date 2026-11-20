@@ -141,6 +141,28 @@ test('falha ao habilitar não deixa ouvinte registrado e propaga para o chamador
   await freeze.stop();
 });
 
+test('prazo estourado no Fetch.enable desliga o Fetch por garantia (o navegador pode aplicá-lo depois)', async () => {
+  const calls = [];
+  const listeners = [];
+  const cdp = {
+    async command(method, params) {
+      calls.push([method, params]);
+      if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: TOP_FRAME } } };
+      if (method === 'Fetch.enable') throw new DOMException('O comando CDP excedeu o tempo limite.', 'TimeoutError');
+      return {};
+    },
+  };
+  const chromeApi = { debugger: { onEvent: {
+    addListener(listener) { listeners.push(listener); },
+    removeListener(listener) { listeners.splice(listeners.indexOf(listener), 1); },
+  } } };
+  const freeze = createNavigationFreeze({ chromeApi, cdp, tabId: TAB });
+  await assert.rejects(freeze.start(), { name: 'TimeoutError' });
+  assert.deepEqual(calls.map(([method]) => method), ['Page.getFrameTree', 'Fetch.enable', 'Fetch.disable']);
+  assert.equal(listeners.length, 0);
+  assert.equal(freeze.intercepted(), false);
+});
+
 test('falha ao responder não derruba o ouvinte nem deixa de contar como tentativa', async () => {
   const h = harness();
   const freeze = h.freeze();
