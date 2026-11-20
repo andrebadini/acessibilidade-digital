@@ -5,6 +5,17 @@ cada versão de produção estão em [`docs/releases/`](docs/releases/) e os pac
 [Releases](https://github.com/andrebadini/acessibilidade-digital/releases). Registros internos de QA e de revisão
 citados nas versões antigas foram retirados da árvore de trabalho ao abrir o código e continuam no histórico do Git.
 
+**Versão 1.2.0 — relatório curto e visual, tema escuro e análises mais confiáveis.** O HTML, o PDF e o relatório
+dentro da extensão seguem a mesma estrutura objetiva (resumo, o que corrigir primeiro, constatações por item da ABNT,
+revisão humana, mapas, matriz e método): na página de teste, o PDF caiu de 125 para 11 páginas. Saíram dos relatórios
+e das telas os hashes, os identificadores internos e os detalhes técnicos, e o CSV passou ao formato
+`audita-occurrences-v4`, sem colunas de hash; o JSON segue como registro técnico completo. O painel, o relatório, a
+página de exportação e a leitura por Tab ganharam uma nova aparência, com tema escuro automático, e a verificação
+guiada adotou o mesmo visual. Os 146 itens do catálogo foram conferidos com a norma, vários falsos positivos do motor
+foram corrigidos, cinco itens sem medição real passam a "sem conclusão", páginas grandes são auditadas muito mais
+rápido e uma auditoria cancelada ou com erro não deixa mais a barra "está depurando" nem a página alargada. Veja as
+[notas da 1.2.0](docs/releases/1.2.0.md).
+
 **Versão 1.1.63 — um botão por formato, downloads que não somem e caixas certas com zoom.** O relatório passa a
 ter um botão para cada formato (PDF, HTML, CSV e JSON), além de "Baixar todos os formatos". A exportação espera a
 janela "Perguntar onde salvar cada arquivo" do Chrome em vez de desistir em 30 segundos, e um formato que não pôde
