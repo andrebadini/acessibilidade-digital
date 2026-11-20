@@ -362,6 +362,15 @@ const WIDGET_ARIA_ROLES = new Set([
   'switch', 'tab', 'tablist', 'textbox', 'toolbar', 'tree', 'treegrid', 'treeitem'
 ]);
 
+// ARIA permite lista de papéis de reserva ("switch checkbox"): o navegador usa o primeiro papel
+// concreto que reconhece. Ler a lista inteira como um papel só acusava "papel desconhecido".
+function effectiveDeclaredRole(value) {
+  const tokens = normalizeText(value).toLowerCase().split(' ').filter(Boolean);
+  if (tokens.length <= 1) return tokens[0] ?? '';
+  return tokens.find(token => CONCRETE_ARIA_ROLES.has(token) || PRESENTATIONAL_ARIA_ROLES.has(token)) ??
+    tokens.find(token => ABSTRACT_ARIA_ROLES.has(token)) ?? tokens[0];
+}
+
 function compatibilityOf(node, role) {
   if (ABSTRACT_ARIA_ROLES.has(role)) return 'abstract-role';
   const interaction = normalizeText(node?.interaction).toLowerCase();
@@ -392,9 +401,10 @@ function customComponentSemantics(snapshot) {
     if (components.length === 0) return result('inapplicable', 'Não há componentes customizados observáveis.');
     const ids = domIdIndex(nodes);
     const failures = [];
+    const review = [];
     let incomplete = false;
     for (const node of components) {
-      const role = roleOf(node) || controlRole(node);
+      const role = effectiveDeclaredRole(roleOf(node)) || controlRole(node);
       if (!role) {
         failures.push(target(node, 'Informe uma função semântica para este componente customizado.', {
           reason: 'missing-custom-role'
@@ -410,14 +420,19 @@ function customComponentSemantics(snapshot) {
       }
       const invalid = invalidReferences(node, ARIA_IDREF_ATTRIBUTES, ids);
       if (invalid) {
-        failures.push(target(node, 'Corrija a referência ARIA deste componente customizado.', invalid));
-      } else if (compatibility === null) {
-        incomplete = true;
+        // Referência a id que não existe (ou repetido) não tira a função do componente: um
+        // aria-controls aponta para a lista que só é criada ao abrir, um aria-describedby para uma
+        // ajuda removida. O ACT 6a7281 não trata o id ausente como falha; a relação quebrada é
+        // suspeita para revisão, não semântica indeterminada.
+        review.push(target(node, 'Corrija a referência ARIA deste componente customizado.', invalid));
       }
+      if (compatibility === null) incomplete = true;
     }
-    return failures.length > 0
-      ? result('failed', 'Há componentes customizados com semântica incompleta ou inválida.', failures)
-      : incomplete
+    if (failures.length > 0) return result('failed', 'Há componentes customizados com semântica incompleta ou inválida.', failures);
+    if (review.length > 0) return result('cantTell',
+      'Há componentes customizados com referência ARIA a id ausente ou repetido; confirme se a relação anunciada está correta.',
+      review, ['A referência quebrada não impede a função do componente; o efeito na leitura exige revisão humana.']);
+    return incomplete
         ? result('cantTell', 'A compatibilidade entre função e interação não pôde ser determinada.', [], [
           'Colete o estado interativo ou a função calculada na árvore de acessibilidade.'
         ])

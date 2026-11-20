@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 
 import { runRules } from '../../src/core/rules/run-rules.js';
 import { INTERACTIVE_RULES } from '../../src/core/rules/interactive.js';
+import { canonicalCoreRemediation, validateCoreRuleTargetInventory } from '../../src/core/report/remediation-policy.js';
+
+// O relatório só aceita alvos com remediação registrada para a regra e o resultado (o modelo do
+// relatório troca a mensagem da regra pela do catálogo antes de validar).
+function acceptedByReport(ruleId, result) {
+  return validateCoreRuleTargetInventory(ruleId, result.outcome,
+    result.targets.map(({ selectorHint, ...target }) => ({ ...target, message: canonicalCoreRemediation(ruleId, target.data) })));
+}
 
 function record(nodeId, tagName, overrides = {}) {
   return {
@@ -316,6 +324,7 @@ test('duplicate or broken aria-labelledby IDREF is reviewed when a name was stil
     'ambiguous-idref', 'missing-idref'
   ]);
   assert.doesNotMatch(JSON.stringify(failed.targets), /Saldo sigiloso|Conta corrente/);
+  assert.ok(acceptedByReport('accessible-component-name', failed));
 
   // Sem nome calculado, a referência quebrada continua sendo a causa da falha.
   const unnamed = await evaluate('accessible-component-name', snapshot([
@@ -391,7 +400,7 @@ test('native element review and custom semantics distinguish observable native a
   assert.equal((await evaluate('custom-component-semantics', snapshot())).outcome, 'inapplicable');
 });
 
-test('invalid aria reference on a custom component is mapped to its declared semantics rule', async () => {
+test('invalid aria reference on a custom component is a review under its declared semantics rule', async () => {
   const failed = await evaluate('custom-component-semantics', snapshot([
     record('custom', 'x-menu', {
       attributes: { 'aria-controls': 'missing-panel' },
@@ -402,9 +411,24 @@ test('invalid aria reference on a custom component is mapped to its declared sem
     })
   ]));
 
-  assert.equal(failed.outcome, 'failed');
+  // aria-controls para a lista que só existe quando o menu abre: a função do componente continua
+  // determinada; a relação quebrada é suspeita, não falha (ACT 6a7281).
+  assert.equal(failed.outcome, 'cantTell');
   assert.equal(failed.targets[0].data.attribute, 'aria-controls');
   assert.equal(failed.targets[0].data.reason, 'missing-idref');
+  assert.ok(acceptedByReport('custom-component-semantics', failed));
+});
+
+test('lista de papéis de reserva usa o primeiro papel concreto reconhecido', async () => {
+  const value = await evaluate('custom-component-semantics', snapshot([
+    record('switch', 'div', { attributes: { role: 'switch checkbox' }, axRole: 'switch', accessibleName: 'Modo escuro' })
+  ]));
+  assert.notEqual(value.outcome, 'failed');
+  const unknown = await evaluate('custom-component-semantics', snapshot([
+    record('made-up', 'div', { attributes: { role: 'inventado outro' }, axRole: 'button', accessibleName: 'X' })
+  ]));
+  assert.equal(unknown.outcome, 'failed');
+  assert.equal(unknown.targets[0].data.reason, 'unknown-role');
 });
 
 test('custom semantics rejects unknown, abstract, presentational and incompatible roles', async () => {
