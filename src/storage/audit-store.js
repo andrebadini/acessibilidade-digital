@@ -2030,6 +2030,11 @@ export function createAuditStore(options = {}) {
           if (database === db) database = null;
           opening = null;
         };
+        // O navegador também fecha a conexão por conta própria (dados do site apagados, erro de disco).
+        // Sem esquecê-la, toda leitura e gravação seguinte falhava até o worker ou a página reiniciar.
+        db.onclose = () => {
+          if (database === db) database = null;
+        };
         resolve(db);
       };
     });

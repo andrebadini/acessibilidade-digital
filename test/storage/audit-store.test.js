@@ -4108,6 +4108,18 @@ test('caches the open promise, rejects blocked opens, and reopens after versionc
   );
 });
 
+test('conexão fechada pelo navegador é esquecida e a operação seguinte reabre o banco', async () => {
+  const fake = createFakeIndexedDb();
+  const store = createAuditStore({ indexedDB: fake });
+  await store.getLatest();
+  assert.equal(fake.openCalls, 1);
+  // Dados do site apagados ou erro de disco: o Chrome fecha a conexão e dispara `close`.
+  assert.equal(typeof fake.database.onclose, 'function', 'a conexão precisa ouvir o fechamento forçado');
+  fake.database.onclose();
+  await store.getLatest();
+  assert.equal(fake.openCalls, 2, 'sem reabrir, toda leitura seguinte falharia até reiniciar o worker');
+});
+
 function createFakeIndexedDb(options = {}) {
   const stores = new Map();
   let databaseVersion = options.version ?? 0;

@@ -190,14 +190,19 @@ export function createBatchProgressStoreV1(rawOptions) {
           return;
         }
         settled = true;
-        database = request.result;
+        const db = request.result;
+        database = db;
         opening = null;
-        database.onversionchange = () => {
-          try { database?.close(); } catch {}
-          database = null;
+        db.onversionchange = () => {
+          try { db.close(); } catch {}
+          if (database === db) database = null;
           opening = null;
         };
-        resolve(database);
+        // Conexão fechada pelo navegador (dados apagados, erro de disco): a próxima operação reabre.
+        db.onclose = () => {
+          if (database === db) database = null;
+        };
+        resolve(db);
       };
     });
     return opening;

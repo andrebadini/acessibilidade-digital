@@ -334,6 +334,14 @@ export function createHighlightController({
     return result?.ok === true ? { ok: true, owner: result.overlay } : { ok: false };
   }
 
+  async function sameDocumentStillLive(owner) {
+    if (!probeDocumentIdentity) return false;
+    try {
+      const proof = validProof(await Reflect.apply(probeDocumentIdentity, chromeAdapter, [owner.tabId]));
+      return proof?.tabId === owner.tabId && proof.documentId === owner.topDocumentId;
+    } catch { return false; }
+  }
+
   async function ownerDocumentConfirmedAbsent(owner) {
     if (!getTab) return false;
     let tab;
@@ -815,9 +823,12 @@ export function createHighlightController({
       const cleared = await Reflect.apply(withTarget, targetQueue, [target, async lock => {
         Reflect.apply(assertHeld, targetQueue, [lock, target]);
         const current = await Reflect.apply(getActiveOverlay, bindingStore, [tabId]);
-        return current
-          ? clearOwner(current, { alreadyAbsent: ABSENT_EVENT_REASONS.has(reason), allowAbsentProof: true })
-          : lifecycleSuccess({ state: 'absent' });
+        if (!current) return lifecycleSuccess({ state: 'absent' });
+        let alreadyAbsent = ABSENT_EVENT_REASONS.has(reason);
+        // Troca de endereço sem troca de documento (`history.pushState` de um site de página única): o
+        // documento com o contorno continua vivo. Presumir ausência deixava o desenho na página sem dono.
+        if (reason === 'navigation' && await sameDocumentStillLive(current)) alreadyAbsent = false;
+        return clearOwner(current, { alreadyAbsent, allowAbsentProof: true });
       }]);
       if (!cleared.ok) return cleared;
       clearedAuditIds.push(owner.auditId);
@@ -870,6 +881,10 @@ export function createHighlightController({
         if (!found) return recoveredClear(owner, await clearOwner(owner, { allowAbsentProof: true }), true);
         const binding = assertBindingMatchesModel({ binding: found.binding, snapshot });
         const targetRecord = binding.targets[owner.occurrenceId];
+        // Destaque recolocado numa página recarregada: o alvo registrado é do documento auditado, e o
+        // desenho vive no documento de agora. Compará-los como num destaque comum dava sempre "outro
+        // documento" — o contorno ficava na página sem dono e as ligações da aba eram apagadas.
+        if (owner.relocatedFrom !== undefined) return await recoverRelocatedOwner(owner, binding, targetRecord, snapshot);
         if (!targetRecord || targetRecord.documentId !== owner.documentId || targetRecord.frameId !== owner.frameId) {
           return recoveredClear(owner, await clearOwner(owner, { alreadyAbsent: true }), true);
         }
@@ -906,6 +921,48 @@ export function createHighlightController({
         return recoveredClear(owner, await clearOwner(owner, { allowAbsentProof: true }), true);
       }
     }]);
+  }
+
+  // Recuperação (worker reiniciado) de um destaque recolocado. Só volta a desenhar se a aba ainda mostra
+  // exatamente o documento recarregado em que ele foi aceito (mesma aba, janela e endereço); qualquer outro
+  // caso apaga o desenho daquele documento. As ligações duráveis da auditoria ficam: são elas que permitem
+  // oferecer o destaque de novo, como numa navegação.
+  async function recoverRelocatedOwner(owner, binding, targetRecord, snapshot) {
+    const retire = async () => {
+      const cleared = await clearOwner(owner, { allowAbsentProof: true });
+      return cleared.ok
+        ? lifecycleSuccess({ state: 'clear', auditId: owner.auditId, tabId: owner.tabId, invalidateBinding: false })
+        : cleared;
+    };
+    if (!targetRecord || binding.topDocumentId !== owner.relocatedFrom || targetRecord.frameId !== 0 || owner.frameId !== 0) {
+      return retire();
+    }
+    const proof = await inspectRelocation(binding, targetRecord);
+    if (!proof || proof.documentId !== owner.documentId) return retire();
+    const marker = kindAndMarker(snapshot.model, owner.occurrenceId);
+    if (!marker) return retire();
+    let injected;
+    try {
+      injected = await Reflect.apply(injectHighlight, chromeAdapter, [{
+        tabId: owner.tabId,
+        documentId: owner.documentId,
+        command: Object.freeze({
+          version: 1,
+          op: 'install',
+          nonce: owner.nonce,
+          documentId: owner.documentId,
+          signedDocumentId: binding.topDocumentId,
+          frameId: 0,
+          selector: targetRecord.selector,
+          structuralSignature: targetRecord.structuralSignature,
+          kind: marker.kind,
+          markerNumber: marker.markerNumber,
+        }),
+      }]);
+    } catch {
+      injected = null;
+    }
+    return confirmedInjection(injected, owner) ? lifecycleSuccess({ state: 'active' }) : retire();
   }
 
   async function recover() {
