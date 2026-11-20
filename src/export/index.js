@@ -39,6 +39,10 @@ const closeButton = document.querySelector('#export-close');
 const page = document.querySelector('#export-main');
 const formatList = document.querySelector('#export-formats');
 const DOWNLOAD_CLEANUP_RECOVERY_TIMEOUT_MS = 30_000;
+// A exclusividade precisa durar mais que a entrega mais lenta possível: com "Perguntar onde salvar cada
+// arquivo" ligado, cada um dos quatro formatos pode esperar a pessoa por até 3 minutos (12 minutos no
+// total), além do tempo de gerar o PDF. Com 10 minutos, a exportação caía no último arquivo.
+const EXPORT_LEASE_TTL_MS = 20 * 60 * 1000;
 const store = createAuditStore();
 const downloadsAdapter = createDownloadsAdapter(chrome);
 const auditId = normalizeReviewAuditId(new URL(location.href).searchParams.get('auditId'));
@@ -136,14 +140,14 @@ async function generate(connected) {
   latestState = { ...(latest?.auditId === auditId ? latest : {}), auditId, exportStatus: 'running', exportRevision: sourceRevision,
     exportAttempt, leaseOwnerId, message: 'Gerando os arquivos do relatório.' };
   await store.claimExportLease(auditId, sourceSnapshotCapability, {
-    ownerId: leaseOwnerId, exportAttempt, now: new Date().toISOString(), ttlMs: 10 * 60 * 1000, latestState,
+    ownerId: leaseOwnerId, exportAttempt, now: new Date().toISOString(), ttlMs: EXPORT_LEASE_TTL_MS, latestState,
   });
   leaseClaimed = true;
   await reconcileStaleDownloads(await store.getExportDeliveryJournal(auditId), downloadsAdapter,
     (entry, outcome) => store.resolveExportDelivery(auditId, { ...entry, now: new Date().toISOString(), outcome }),
     { auditId });
   await store.beginExportDelivery(auditId, sourceSnapshotCapability, {
-    ownerId: leaseOwnerId, exportAttempt, now: new Date().toISOString(), ttlMs: 10 * 60 * 1000,
+    ownerId: leaseOwnerId, exportAttempt, now: new Date().toISOString(), ttlMs: EXPORT_LEASE_TTL_MS,
     latestState: { ...latestState, exportStatus: 'delivering', message: 'Transferindo os arquivos do relatório.' },
   });
   const formatNames = requestedFormats.map(format => format.toUpperCase()).join(', ');
