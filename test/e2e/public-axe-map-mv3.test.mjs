@@ -272,12 +272,13 @@ test('proves axe/map only through action → Side Panel → public URL consent �
     const page = audit.pages.find(candidate => candidate.pageId === artifact.pageId);
     assert.ok(page && receivedAt >= page.timestamps.startedAt && receivedAt <= page.timestamps.endedAt,
       'receipt must fall inside its own observed page period in this real-clock fixture');
-    assert.ok(html.includes(receivedAt));
+    // 1.2.0: a galeria da tela mostra a data e a hora locais da captura; o HTML entregue mostra as
+    // imagens junto das constatações, sem ficha por captura (o instante exato segue no JSON).
     const card = liveCards.find(candidate => candidate.id === artifact.evidenceId);
-    assert.ok(card?.text.includes(receivedAt), 'each live card must show its own recorded timestamp');
-    assert.match(card.text, /Captura recebida pela extensão \(UTC\).*relógio local; não certificado/u);
+    assert.match(card?.text ?? '', /Data e hora da captura\d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}:\d{2} .*\(relógio do computador\)/u,
+      'each live card must show its own recorded timestamp');
   }
-  assert.match(html, /relógio local; não certificado/u);
+  assert.doesNotMatch(html, /data-report-annex/u);
   const storedReceipts = await extension.evaluate(extension.harnessPage, `(async()=>{
     const store=(await import(chrome.runtime.getURL('/src/storage/audit-store.js'))).createAuditStore();
     const revision=await store.getReportRevision(${JSON.stringify(auditId)});
@@ -376,22 +377,23 @@ test('proves axe/map only through action → Side Panel → public URL consent �
       legend: [...card.querySelectorAll('[data-map-marker]')].map(entry => ({
         number: Number(entry.dataset.mapMarker), text: entry.querySelector('bdi').textContent,
       })),
-      sourceHash: card.querySelector('[data-map-provenance]').textContent,
+      fingerprints: /[a-f0-9]{64}|hash|SHA-256/iu.test(card.textContent),
       horizontalOverflow: card.scrollWidth > card.clientWidth + 1,
     };
   })()`);
   assert.equal(rendered.images.length, map.segments.length);
   assert.ok(rendered.images.every(image => image.loaded && image.alt.includes('Segmento')));
   assert.deepEqual(rendered.legend, map.legend.map(entry => ({ number: entry.number, text: entry.announcementPreview })));
-  assert.ok(rendered.sourceHash.includes(original.hash));
+  assert.equal(rendered.fingerprints, false, '1.2.0: o mapa na tela não mostra impressões digitais');
   assert.equal(rendered.horizontalOverflow, false);
   await extension.evaluate(report, `document.querySelector('[data-announcement-map-page="page-1"]').scrollIntoView({ behavior: 'instant', block: 'start' })`);
   await extension.waitForValue(report,
     `Math.abs(document.querySelector('[data-announcement-map-page="page-1"]').getBoundingClientRect().top) < 2`, Boolean);
   await extension.captureJourney('report-reader-map', report, { captureBeyondViewport: false });
   assert.match(html, /data-announcement-map-page="page-1"/u);
-  assert.match(html, new RegExp(map.hash, 'u'));
-  assert.match(html, new RegExp(original.hash, 'u'));
+  assert.equal(html.includes(map.hash), false);
+  assert.equal(html.includes(original.hash), false);
+  assert.ok(technical.audit.evidence.some(artifact => artifact.hash === map.hash), 'o JSON técnico mantém as impressões digitais');
 
   const publicTextOutputs = [html, ...loopback.cspReports];
   for (const marker of privateMarkers) {

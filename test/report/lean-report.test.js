@@ -95,3 +95,13 @@ test('a folha da tela repete o bloco do relatório entregue, byte a byte', async
   assert.equal(block(css), block(REPORT_CSS));
   assert.doesNotMatch(REPORT_CSS, /url\(|@import|style=/u);
 });
+
+test('cada texto embutido tem o hash de CSP certo, inclusive a folha do renderizador anterior', async () => {
+  const { assertReportCssHashConsistent } = await import('../../scripts/report-css-hash.mjs');
+  const { REPORT_CSS_CSP_HASH } = await import('../../src/core/report/report.css.js');
+  const { LEGACY_REPORT_CSS, LEGACY_REPORT_CSS_CSP_HASH } = await import('../../src/core/report/legacy-report.css.js');
+  const { REPORT_VIEW_SCRIPT, REPORT_VIEW_SCRIPT_CSP_HASH } = await import('../../src/core/report/report-view-script.js');
+  assert.equal(assertReportCssHashConsistent(REPORT_CSS, REPORT_CSS_CSP_HASH), REPORT_CSS_CSP_HASH);
+  assert.equal(assertReportCssHashConsistent(LEGACY_REPORT_CSS, LEGACY_REPORT_CSS_CSP_HASH), LEGACY_REPORT_CSS_CSP_HASH);
+  assert.equal(assertReportCssHashConsistent(REPORT_VIEW_SCRIPT, REPORT_VIEW_SCRIPT_CSP_HASH), REPORT_VIEW_SCRIPT_CSP_HASH);
+});

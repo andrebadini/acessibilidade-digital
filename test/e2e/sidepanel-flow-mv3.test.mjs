@@ -1473,7 +1473,9 @@ async function openLiveReport(extension, panel, auditId, minimumImages, identity
   assert.equal(state.returnHidden, false);
   assert.equal(state.returnDisabled, false);
   assert.ok(state.highlightControls > 0, 'a sessão viva da página atual oferece destaque no relatório');
-  assert.ok(state.evidenceOnly > 0);
+  // Com o destaque ao vivo disponível, o aviso de "somente evidências" (1.2.0: um só, no topo das
+  // constatações) não aparece.
+  assert.equal(state.evidenceOnly, 0);
   assert.equal(state.images >= minimumImages, true);
   assert.equal(state.forbiddenCount, 0);
   return report;

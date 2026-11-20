@@ -745,7 +745,7 @@ function reviewTree(data, view, options) {
           h('td', {}, `Tab ${row.number}`),
           h('td', {}, h('figure', { class: 'review-thumb-figure' }, tabThumb(row),
             h('figcaption', {}, row.name ? `${row.kind ?? 'elemento'} “${row.name}”` : `${row.kind ?? 'elemento'} sem nome`))),
-          answerCell({ answer: row.answerLabel ?? row.answer, answerKey: row.answer, note: row.note ? `O que deveria dizer: ${row.note}` : '' }),
+          answerCell({ answer: row.answerLabel ?? row.answer, answerKey: row.answer, note: row.note ? `O que deveria dizer: “${row.note}”` : '' }),
           h('td', {}, [row.evaluator, row.decidedAtLabel].filter(Boolean).join(', '))))))),
     review.tabFinding && review.tabRows.some(row => row.answer === 'não conforme')
       ? h('p', { class: 'tab-finding', 'data-report-tab-reading-finding': '' }, h('strong', {}, 'Constatação da leitura por Tab: '), review.tabFinding) : null) : null;
@@ -787,7 +787,7 @@ function mapsTree(data, view, options) {
       figures(map, 'reader'),
       problems.length ? h('div', { class: 'map-problems', 'data-map-problems': 'reader' },
         h('h4', {}, `Elementos sem nome (${problems.length})`),
-        h('ul', { class: 'compact-list' }, problems.slice(0, LEAN_MAP_PROBLEM_LIMIT).map(entry => h('li', { 'data-map-marker': entry.number }, line(entry)))),
+        h('ul', { class: 'compact-list' }, problems.slice(0, LEAN_MAP_PROBLEM_LIMIT).map(entry => h('li', { 'data-map-problem': entry.number }, line(entry)))),
         problems.length > LEAN_MAP_PROBLEM_LIMIT ? h('p', { class: 'muted' }, `+ ${problems.length - LEAN_MAP_PROBLEM_LIMIT} na lista completa.`) : null) : null,
       map.legend.length ? screenOnly(`Lista completa do mapa de leitura (${map.legend.length})`,
         h('ol', { class: 'compact-list compact-list--numbered reader-map-legend' }, map.legend.map(entry => h('li', { 'data-map-marker': entry.number },
