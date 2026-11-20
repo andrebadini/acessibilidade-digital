@@ -54,9 +54,13 @@ async function run(action, message) {
 function render() {
   $('#identity').textContent = `${report.origin} · Inspeção em ${new Date(report.generatedAt).toLocaleString('pt-BR')}`;
   $('#summary').replaceChildren(...[
-    [report.counts.tab, 'na sequência estimada de Tab'], [report.counts.outsideTab, 'controles fora do Tab'],
-    [report.counts.reading, 'elementos de leitura estrutural'], [report.counts.hidden, 'elementos ocultos'],
-  ].map(([count, label]) => { const p = text('p', ''); p.append(text('strong', count), text('span', label)); return p; }));
+    [report.counts.tab, 'na sequência estimada de Tab', 'tab'], [report.counts.outsideTab, 'controles fora do Tab', 'outside'],
+    [report.counts.reading, 'elementos de leitura estrutural', 'reading'], [report.counts.hidden, 'elementos ocultos', 'hidden'],
+  ].map(([count, label, kind]) => {
+    const p = text('p', '', `summary-item summary-${kind}`);
+    p.append(text('strong', count), text('span', ` ${label}`));
+    return p;
+  }));
   renderVerdict();
   $('#limitation-list').replaceChildren(...report.limitations.map(value => text('li', value)));
   if (report.counts.truncated) $('#limitation-list').append(text('li', 'O limite de inspeção foi atingido. O inventário não cobre todos os elementos.'));

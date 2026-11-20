@@ -1526,3 +1526,48 @@ test('the reload offer is a closed state: anything unknown falls back to the idl
   assert.equal(region.dataset.markerStatus, 'idle');
   assert.equal(region.querySelector('button[data-intent="SHOW_PAGE_MARKERS"]') !== null, true);
 });
+
+test('1.2.0: o resumo mostra a proporção entre os quatro tipos em barra e em legenda de texto', () => {
+  const root = renderPanelView({ view: buildPanelView(fixture()), document: new TestDocument(), onIntent() {} });
+  const summary = root.querySelector('[aria-label="Resumo dos resultados"]');
+  const legend = summary.querySelector('[aria-label="Proporção entre as 3 verificações"]');
+  assert.ok(legend, 'a legenda nomeia o total');
+  assert.deepEqual(legend.children.map(item => item.textContent),
+    ['✕1 falha (33%)', '!0 alertas (0%)', '?1 a confirmar (33%)', '✓1 positivo (33%)']);
+  const bar = summary.children.find(node => node.className === 'metric-distribution').children[0];
+  assert.equal(bar.getAttribute('aria-hidden'), 'true', 'a barra é figura; o texto está na legenda');
+  assert.deepEqual(bar.children.map(node => node.className.match(/seg-w-\d+/u)?.[0]), ['seg-w-33', 'seg-w-33', 'seg-w-33'],
+    'tipo sem verificação não ganha segmento; largura vem de classe, sem estilo em linha');
+});
+
+test('1.2.0: "mostrar todos" só aparece com filtro de tipo ativo e devolve o foco ao cartão', () => {
+  const input = fixture();
+  let root = renderPanelView({ view: buildPanelView(input), document: new TestDocument(), onIntent() {} });
+  assert.equal(root.querySelector('[data-focus-id="metric-all"]'), null);
+  input.state.filters.result = ['humanReview'];
+  const events = [];
+  root = renderPanelView({ view: buildPanelView(input), document: new TestDocument(), onIntent() {}, onEvent: e => events.push(e) });
+  const all = root.querySelector('button[data-focus-id="metric-all"]');
+  assert.ok(all);
+  all.click();
+  assert.deepEqual(events, [{ type: 'FILTER_SET', filter: 'result', values: [], focusId: 'metric-humanReview' }]);
+});
+
+test('1.2.0: itens ABNT com falha vêm primeiro e dizem o título do item, o pior resultado e as contagens', () => {
+  const root = renderPanelView({ view: buildPanelView(fixture()), document: new TestDocument(), onIntent() {} });
+  const groups = root.querySelectorAll('details[data-abnt-group]');
+  assert.deepEqual(groups.map(group => group.dataset.abntGroup), ['5.1.1', '5.1.4', '5.1.2']);
+  assert.equal(groups[0].querySelector('summary').textContent,
+    '✕ABNT 5.1.1 · Indicador de foco visível · Falha · 1 verificação · 1 ocorrência');
+  assert.equal(groups[1].dataset.worstClassification, 'manual-review');
+});
+
+test('1.2.0: o detalhe técnico mostra seletor e trecho, sem motor, regra, versão ou hash', () => {
+  const input = fixture();
+  input.state.evidenceExpanded = true;
+  const root = renderPanelView({ view: buildPanelView(input), document: new TestDocument(), onIntent() {}, onEvent() {} });
+  const technical = root.querySelector('[data-detail-block="technical"]').textContent;
+  assert.match(technical, /Seletor sanitizado#hero img/u);
+  assert.doesNotMatch(technical, /Mecanismo|Regra:|audita-core|1\.0\.0/u);
+  assert.doesNotMatch(root.textContent, /hash|sha-?256/iu);
+});

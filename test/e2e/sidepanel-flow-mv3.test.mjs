@@ -1375,7 +1375,9 @@ async function assertPanelSummaryAndDetail(extension, panel, mode, expectedImage
   assert.match(detail.normative.join(' '), /WCAG[^]{0,60}4\.1\.2/u);
   assert.match(detail.normative.join(' '), /ABNT NBR 17225: 5\.13\.10/u);
   assert.match(detail.accessibility, /Anúncio esperado:\s*\S/u);
-  assert.match(detail.technical, /Regra:\s*accessible-component-name/u);
+  // 1.2.0: motor, regra e versão saíram da tela (continuam no JSON); o bloco técnico traz seletor e trecho.
+  assert.doesNotMatch(detail.technical, /Regra:|Mecanismo:/u);
+  assert.match(detail.technical, /Seletor sanitizado/u);
   assert.match(detail.technical, /Trecho sanitizado/u);
   assert.match(detail.previewText, /Evidências/u);
   // A sessão da página atual é viva: o painel oferece o destaque no próprio documento observado, e não o

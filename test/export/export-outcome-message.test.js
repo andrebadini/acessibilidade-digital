@@ -189,3 +189,12 @@ test('a receipt that contains formats nobody asked for is not presented as succe
   assert.doesNotMatch(outcome.headline, /baixado e o recibo local foi confirmado/u);
   assert.match(exportDeliveryText(outcome), /não pôde ser conferido|não foi baixado/u);
 });
+
+test('1.2.0: a falha de conferência do arquivo é dita sem falar em integridade ou hash', () => {
+  const outcome = describeExportDelivery({
+    exportStatus: 'complete',
+    deliveryReceipt: { status: 'complete', limitations: [], formats: [{ format: 'pdf', status: 'failed', failureCode: 'ARTIFACT_HASH_FAILED' }] },
+  }, ['pdf']);
+  assert.match(outcome.lines.join(' '), /PDF: o arquivo preparado não pôde ser conferido\./u);
+  assert.doesNotMatch(JSON.stringify(outcome), /integridade|hash|sha/iu);
+});
