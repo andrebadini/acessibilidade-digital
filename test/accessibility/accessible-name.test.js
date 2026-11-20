@@ -225,3 +225,41 @@ test('uses complete visible text from referenced section, list, and table with a
     description: 'Descrição da seção Item da lista Célula da tabela', descriptionSource: 'aria-describedby'
   });
 });
+
+// 1.2.0 — instantâneo normalizado: `text` de elemento é agregado, e nome vazio da árvore é observação.
+import { buildSnapshotIndexes } from '../../src/core/snapshot-schema.js';
+import { projectElementAccessibility } from '../../src/core/accessibility/element-accessibility.js';
+
+function normalizedPage() {
+  const node = (nodeId, tagName, parentId, children, extra = {}) => ({
+    nodeId, tagName, parentId, children, attributes: {}, text: '', ...extra,
+  });
+  const nodes = [
+    node('a', 'a', null, ['span', 'icon'], { attributes: { href: '/x' }, text: 'Oi →' }),
+    node('span', 'span', 'a', ['t1'], { text: 'Oi' }),
+    node('t1', '#text', 'span', [], { text: 'Oi' }),
+    node('icon', 'span', 'a', ['t2'], { attributes: { 'aria-hidden': 'true' }, hidden: true, text: '→' }),
+    node('t2', '#text', 'icon', [], { text: '→', hidden: true }),
+  ];
+  return { schemaVersion: 1, document: { nodeId: 'document' }, nodes };
+}
+
+test('o texto agregado do instantâneo normalizado não é somado ao dos filhos nem traz texto oculto', () => {
+  const page = normalizedPage();
+  const indexes = buildSnapshotIndexes(page);
+  const value = computeAccessibleText(page.nodes[0], indexes, null);
+  assert.equal(value.name, 'Oi');
+  assert.equal(value.nameSource, 'contents');
+});
+
+test('nome vazio vindo da árvore de acessibilidade não é substituído por texto do DOM', () => {
+  const page = normalizedPage();
+  page.nodes[0].accessibleName = '';
+  const indexes = buildSnapshotIndexes(page);
+  const projected = projectElementAccessibility(page.nodes[0], indexes);
+  assert.equal(projected.name, '');
+  assert.equal(projected.nameSource, 'accessibility-tree');
+  // Nome não coletado (campo ausente) continua usando a estimativa do DOM.
+  delete page.nodes[0].accessibleName;
+  assert.equal(projectElementAccessibility(page.nodes[0], buildSnapshotIndexes(page)).name, 'Oi');
+});

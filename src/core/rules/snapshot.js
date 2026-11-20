@@ -79,16 +79,65 @@ export function nodeIndex(nodes) {
   return index;
 }
 
-export function domIdIndex(nodes) {
-  const index = new Map();
+function frameScopeOf(node) {
+  return `${node?.frameId ?? 'main'}\u0000${Array.isArray(node?.framePath) ? node.framePath.map(String).join('/') : ''}`;
+}
+
+/**
+ * Escopo em que um id é único e em que `for`, `headers` e as referências ARIA são resolvidos: o
+ * documento (cada iframe tem o seu) e, dentro dele, cada componente com Shadow DOM. Um id repetido em
+ * duas instâncias do mesmo componente, ou na página e num iframe, não é id duplicado — e tratá-lo como
+ * tal acusava "referência ambígua" em formulários feitos com componentes web.
+ *
+ * O DOMSnapshot do Chrome (medido no 155) não traz o nó da raiz de sombra: ele marca com
+ * `shadowRootType` TODO nó que está dentro de uma árvore de sombra, inclusive os de sombras
+ * aninhadas. Por isso o escopo de um nó de sombra é o primeiro ancestral fora de qualquer sombra (o
+ * componente hospedeiro na página). Sombras aninhadas dentro do mesmo componente ficam no escopo do
+ * componente de fora — o que pode deixar de apontar um id repetido entre elas, mas nunca inventa um.
+ */
+const SCOPE_RESOLVERS = new WeakMap();
+export function scopeResolver(index) {
+  const cached = SCOPE_RESOLVERS.get(index);
+  if (cached) return cached;
+  const memo = new Map();
+  const resolve = node => {
+    if (!node?.shadowRootType) return frameScopeOf(node);
+    if (memo.has(node)) return memo.get(node);
+    let current = node;
+    const visited = new Set();
+    while (current && current.shadowRootType && !visited.has(current)) {
+      visited.add(current);
+      const parentId = current.parentId;
+      current = parentId === null || parentId === undefined ? null : index.get(String(parentId));
+    }
+    const value = current && !current.shadowRootType && nodeIdOf(current) !== null
+      ? `${frameScopeOf(node)}\u0000${String(nodeIdOf(current))}`
+      : frameScopeOf(node);
+    memo.set(node, value);
+    return value;
+  };
+  SCOPE_RESOLVERS.set(index, resolve);
+  return resolve;
+}
+
+export function domIdIndex(nodes, index = nodeIndex(nodes)) {
+  const scopeOf = scopeResolver(index);
+  const ids = new Map();
   for (const node of nodes) {
     const id = normalizeText(attribute(node, 'id'));
     if (!id) continue;
-    const matches = index.get(id) ?? [];
+    const key = `${scopeOf(node)}\u0001${id}`;
+    const matches = ids.get(key) ?? [];
     matches.push(node);
-    index.set(id, matches);
+    ids.set(key, matches);
   }
-  return index;
+  ids.scopeOf = scopeOf;
+  return ids;
+}
+
+/** Elementos com o id dado no mesmo escopo de árvore do nó que faz a referência. */
+export function idMatches(ids, scopeNode, id) {
+  return ids.get(`${ids.scopeOf(scopeNode)}\u0001${id}`) ?? [];
 }
 
 export function references(value) {
@@ -99,7 +148,7 @@ export function invalidReferences(node, attributeNames, ids) {
   for (const name of attributeNames) {
     if (!hasAttribute(node, name)) continue;
     for (const id of references(attribute(node, name))) {
-      const count = ids.get(id)?.length ?? 0;
+      const count = idMatches(ids, node, id).length;
       if (count !== 1) {
         return {
           attribute: name,
@@ -130,15 +179,17 @@ export function descendantsOf(node, index) {
   const descendants = [];
   const queue = [...node.children];
   const visited = new Set();
-  while (queue.length > 0) {
-    const id = String(queue.shift());
+  // Ponteiro em vez de shift(): shift() copia a fila inteira a cada passo, o que tornava quadrática a
+  // descida em seções com milhares de descendentes. A ordem de visita é a mesma.
+  for (let head = 0; head < queue.length; head += 1) {
+    const id = String(queue[head]);
     if (visited.has(id)) continue;
     visited.add(id);
     const child = index.get(id);
     if (!child) return null;
     descendants.push(child);
     if (!Array.isArray(child.children)) return null;
-    queue.push(...child.children);
+    for (const grandchild of child.children) queue.push(grandchild);
   }
   return descendants;
 }

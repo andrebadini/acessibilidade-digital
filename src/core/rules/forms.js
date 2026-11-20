@@ -5,6 +5,7 @@ import {
   domIdIndex,
   hasAttribute,
   hasOwn,
+  idMatches,
   isFormField,
   isHidden,
   missingSnapshotResult,
@@ -15,6 +16,7 @@ import {
   roleOf,
   snapshotParts,
   tagOf,
+  scopeResolver,
   target
 } from './snapshot.js';
 
@@ -96,21 +98,60 @@ function offscreenAway(node, contentBottom) {
   return Number.isFinite(contentBottom) && rect.y > contentBottom + OFFSCREEN_MARGIN;
 }
 
-/** O ponto mais baixo que a coleta viu desenhado, usado como limite do conteúdo. */
-function contentBottomOf(nodes, exclude) {
-  let bottom = Number.NEGATIVE_INFINITY;
+/** O ponto mais baixo que a coleta viu desenhado, usado como limite do conteúdo, sem contar o próprio
+ *  rótulo. As duas maiores bases são calculadas uma vez por página: antes, cada rótulo de cada campo
+ *  varria todos os nós de novo, o que custava segundos num formulário grande. */
+function contentBottomMeasure(nodes) {
+  let first = Number.NEGATIVE_INFINITY;
+  let firstNode = null;
+  let second = Number.NEGATIVE_INFINITY;
   for (const node of nodes) {
-    if (node === exclude) continue;
     const rect = node?.documentRect;
-    if (rect && Number.isFinite(rect.y) && Number.isFinite(rect.height)) bottom = Math.max(bottom, rect.y + rect.height);
+    if (!rect || !Number.isFinite(rect.y) || !Number.isFinite(rect.height)) continue;
+    const bottom = rect.y + rect.height;
+    if (bottom > first) {
+      second = first;
+      first = bottom;
+      firstNode = node;
+    } else if (bottom > second) {
+      second = bottom;
+    }
   }
-  return Number.isFinite(bottom) ? bottom : null;
+  return exclude => {
+    const bottom = exclude === firstNode ? second : first;
+    return Number.isFinite(bottom) ? bottom : null;
+  };
 }
 
-function labelsForField(field, nodes, ids, index) {
+// Primeiro controle rotulável (na ordem do documento) dentro de cada `label` sem `for`: é ele que o
+// rótulo implícito nomeia. Calculado uma vez por índice, subindo a ancestralidade de cada controle,
+// em vez de varrer a página inteira para cada par rótulo × campo.
+const FIRST_LABELABLE = new WeakMap();
+function firstLabelableOf(label, index) {
+  let cache = FIRST_LABELABLE.get(index);
+  if (!cache) {
+    const scopeOf = scopeResolver(index);
+    cache = new Map();
+    for (const node of index.values()) {
+      if (!isNativeLabelable(node)) continue;
+      for (const ancestor of ancestorNodes(node, index).ancestors) {
+        if (tagOf(ancestor) === 'label' && scopeOf(ancestor) === scopeOf(node) && !cache.has(ancestor)) {
+          cache.set(ancestor, node);
+        }
+      }
+    }
+    FIRST_LABELABLE.set(index, cache);
+  }
+  return cache.get(label) ?? null;
+}
+
+function labelsForField(field, context) {
   const own = normalizeText(attribute(field, 'id'));
-  return nodes.filter(node => labelAssociatedWithField(node, field, ids, index) ||
-    (own !== '' && tagOf(node) === 'label' && normalizeText(attribute(node, 'for')) === own));
+  const byFor = own !== '' ? context.labelsByFor.get(own) ?? [] : [];
+  const nested = ancestorNodes(field, context.index).ancestors.filter(node =>
+    tagOf(node) === 'label' && !hasAttribute(node, 'for') &&
+    labelAssociatedWithField(node, field, context.ids, context.index));
+  return [...new Set([...byFor, ...nested])];
 }
 
 function formFieldLabel(snapshot) {
@@ -129,11 +170,20 @@ function formFieldLabel(snapshot) {
     // viram alvo por campo em vez de pendência agregada — mas continuam em revisão, porque a norma
     // admite propósito visualmente evidente e nem recorte nem posição provam ausência de percepção.
     const index = nodeIndex(nodes);
-    const ids = domIdIndex(nodes);
-    const contentBottom = label => contentBottomOf(nodes, label);
+    const ids = domIdIndex(nodes, index);
+    const labelsByFor = new Map();
+    for (const node of nodes) {
+      if (tagOf(node) !== 'label' || !hasAttribute(node, 'for')) continue;
+      const key = normalizeText(attribute(node, 'for'));
+      const bucket = labelsByFor.get(key) ?? [];
+      bucket.push(node);
+      labelsByFor.set(key, bucket);
+    }
+    const context = { index, ids, labelsByFor };
+    const contentBottom = contentBottomMeasure(nodes);
     const hidden = [];
     for (const field of fields) {
-      const labels = labelsForField(field, nodes, ids, index);
+      const labels = labelsForField(field, context);
       if (labels.some(clippedAway)) hidden.push({ field, reason: 'clipped-label' });
       else if (labels.some(label => offscreenAway(label, contentBottom(label)))) hidden.push({ field, reason: 'offscreen-label' });
     }
@@ -162,19 +212,18 @@ function nestedLabel(field, index, ids) {
   return chain.complete && chain.ancestors.some(node => labelAssociatedWithField(node, field, ids, index));
 }
 
-const documentKey = node => JSON.stringify([node.frameId ?? 'main', node.framePath ?? []]);
+// Rótulo e campo só se associam dentro do mesmo escopo de árvore (documento e componente com Shadow
+// DOM): `for` não atravessa a fronteira da sombra, e o rótulo implícito também não.
 
 function labelAssociatedWithField(label, field, ids, index) {
-  if (tagOf(label) !== 'label' || documentKey(label) !== documentKey(field)) return false;
+  if (tagOf(label) !== 'label' || ids.scopeOf(label) !== ids.scopeOf(field)) return false;
   if (hasAttribute(label, 'for')) {
-    const matches = ids.get(normalizeText(attribute(label, 'for'))) ?? [];
+    const matches = idMatches(ids, label, normalizeText(attribute(label, 'for')));
     return matches.length === 1 && matches[0] === field;
   }
   const chain = ancestorNodes(field, index);
   if (!chain.complete || !chain.ancestors.includes(label)) return false;
-  const first = [...index.values()].find(node => isNativeLabelable(node) &&
-    documentKey(node) === documentKey(label) && ancestorNodes(node, index).ancestors.includes(label));
-  return first === field;
+  return firstLabelableOf(label, index) === field;
 }
 
 function formLabelAssociation(snapshot) {
@@ -184,22 +233,17 @@ function formLabelAssociation(snapshot) {
     if (fields.length === 0 && labels.length === 0) {
       return result('inapplicable', 'Não há campos ou rótulos de formulário aplicáveis.');
     }
-    const nodesByDocument = new Map();
-    for (const node of nodes) {
-      const key = documentKey(node);
-      if (!nodesByDocument.has(key)) nodesByDocument.set(key, []);
-      nodesByDocument.get(key).push(node);
-    }
-    const idsByDocument = new Map([...nodesByDocument].map(([key, values]) => [key, domIdIndex(values)]));
     const index = nodeIndex(nodes);
+    const ids = domIdIndex(nodes, index);
+    const documentKey = ids.scopeOf;
     const labelsByTarget = new Map();
     const failures = [];
+    const review = [];
 
     for (const label of labels) {
       if (!hasAttribute(label, 'for')) continue;
-      const ids = idsByDocument.get(documentKey(label));
       const forId = normalizeText(attribute(label, 'for'));
-      const matches = ids.get(forId) ?? [];
+      const matches = idMatches(ids, label, forId);
       if (matches.length === 0) {
         failures.push(target(label, 'Corrija a referência for deste rótulo.', {
           reason: 'missing-idref', attribute: 'for'
@@ -217,10 +261,9 @@ function formLabelAssociation(snapshot) {
     }
 
     for (const field of fields) {
-      const ids = idsByDocument.get(documentKey(field));
       const ariaLabels = normalizeText(attribute(field, 'aria-labelledby')).split(/\s+/u).filter(Boolean);
       const ariaAssociated = ariaLabels.length > 0 && ariaLabels.every(id =>
-        (ids.get(id) ?? []).length === 1);
+        idMatches(ids, field, id).length === 1);
       const id = normalizeText(attribute(field, 'id'));
       const referencedLabels = id ? labelsByTarget.get(`${documentKey(field)}:${id}`) ?? [] : [];
       let explicitLabelsValid = false;
@@ -257,28 +300,45 @@ function formLabelAssociation(snapshot) {
         }));
         continue;
       }
-      if (id && (ids.get(id)?.length ?? 0) > 1 && referencedLabels.length > 0) {
+      if (id && idMatches(ids, field, id).length > 1 && referencedLabels.length > 0) {
         failures.push(target(field, 'Use um ID único para associar o rótulo a este campo.', {
           reason: 'ambiguous-idref', attribute: 'for'
         }));
       } else if (referencedLabels.length > 0 || explicitLabelsValid || ariaAssociated || nestedLabel(field, index, ids) ||
           normalizeText(attribute(field, 'aria-label'))) {
         continue;
+      } else if (normalizeText(attribute(field, 'title')) || normalizeText(attribute(field, 'placeholder'))) {
+        // `title` e `placeholder` dão nome ao campo (técnica H65 da WCAG) e o item 5.9.3 trata de
+        // associar os rótulos que existem. O que a medição não sabe é se há um texto visível ao lado
+        // que deveria estar associado: isso é suspeita para revisão, não falha confirmada.
+        review.push(target(field, 'Associe programaticamente um rótulo a este campo.', {
+          reason: 'missing-association'
+        }));
       } else {
         failures.push(target(field, 'Associe programaticamente um rótulo a este campo.', {
           reason: 'missing-association'
         }));
       }
     }
-    return failures.length > 0
-      ? result('failed', 'Há rótulos com associação ausente, inválida ou ambígua.', failures)
-      : result('passed', 'Todos os campos observados possuem rótulo associado.');
+    if (failures.length > 0) {
+      return result('failed', 'Há rótulos com associação ausente, inválida ou ambígua.', failures, review.length > 0
+        ? [`Além destes, ${review.length} campo(s) identificado(s) apenas por title ou placeholder precisam de revisão: confirme se há texto visível que deveria estar associado como rótulo.`]
+        : []);
+    }
+    if (review.length > 0) {
+      return result('cantTell',
+        'Há campos identificados apenas por title ou placeholder; confirme se existe um rótulo visível que deveria estar associado a eles.',
+        review,
+        ['Title e placeholder dão nome acessível ao campo, mas não provam que não exista texto visível sem associação programática.']);
+    }
+    return result('passed', 'Todos os campos observados possuem rótulo associado.');
   });
 }
 
 function relatedFieldsGrouping(snapshot) {
   return formResult(snapshot, ({ nodes }) => {
     const index = nodeIndex(nodes);
+    const documentKey = scopeResolver(index);
     let incomplete = false;
     const groupedTypes = fieldsOf(nodes).filter(node => {
       const type = normalizeText(attribute(node, 'type')).toLowerCase();
@@ -460,9 +520,11 @@ function declaredPurpose(field) {
   const last = tokens[tokens.length - 1];
   if (last !== 'webauthn') return last;
   // "webauthn" is a credential qualifier that follows the purpose token, as in
-  // "username webauthn". Only a declaration made of structural tokens alone states the
-  // purpose as username.
-  const purposeTokens = tokens.slice(1).filter(token => !AUTOCOMPLETE_STRUCTURE.has(token) &&
+  // "username webauthn" or "email webauthn": the purpose is the token before it. The previous
+  // version dropped the FIRST token instead of the qualifier, so "email webauthn" was read as
+  // "username" and a valid declaration was reported as invalid. Only a declaration made of
+  // structural tokens alone states the purpose as username.
+  const purposeTokens = tokens.slice(0, -1).filter(token => !AUTOCOMPLETE_STRUCTURE.has(token) &&
     !(token.startsWith('section-') && token.length > 8));
   return purposeTokens.length === 0 ? 'username' : purposeTokens[purposeTokens.length - 1];
 }

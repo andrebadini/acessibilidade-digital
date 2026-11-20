@@ -429,3 +429,111 @@ test('table header references must resolve inside the same determinable table', 
     record('cell', 'td', { role: 'cell', attributes: { headers: 'head' } })
   ]))).outcome, 'cantTell');
 });
+
+// 1.2.0 — falsos positivos do motor de estrutura, cada um provado por uma página mínima.
+
+test('tabela de leiaute com role="presentation" ou "none" não é tabela de dados (5.6.1 e 5.6.3)', async () => {
+  for (const role of ['presentation', 'none']) {
+    const value = snapshot([
+      record('t', 'table', { attributes: { role }, children: ['r'] }),
+      record('r', 'tr', { parentId: 't', children: ['c'] }),
+      record('c', 'td', { parentId: 'r', text: 'Coluna de leiaute' })
+    ]);
+    const semantics = await evaluate('table-semantics', value);
+    assert.equal(semantics.outcome, 'inapplicable', `role=${role} não pode ser acusado como tabela inválida`);
+    assert.deepEqual(semantics.targets, []);
+    assert.equal((await evaluate('table-headers', value)).outcome, 'inapplicable');
+  }
+  // Uma tabela de dados com papel trocado por outro que não é de tabela continua acusada.
+  const replaced = await evaluate('table-semantics', snapshot([
+    record('t', 'table', { attributes: { role: 'list' } })
+  ]));
+  assert.equal(replaced.outcome, 'failed');
+  assert.equal(replaced.targets[0].data.reason, 'invalid-table-role');
+});
+
+test('treegrid é um papel de tabela válido para o elemento table', async () => {
+  const value = snapshot([
+    record('t', 'table', { attributes: { role: 'treegrid' }, children: ['r'] }),
+    record('r', 'tr', { parentId: 't', children: ['c'] }),
+    record('c', 'td', { parentId: 'r' })
+  ]);
+  assert.equal((await evaluate('table-semantics', value)).outcome, 'passed');
+});
+
+test('lang vazio declara idioma desconhecido e o lang do html é avaliado só no 5.13.2', async () => {
+  const value = snapshot([
+    record('html', 'html', { attributes: { lang: 'pt_BR' } }),
+    record('p1', 'span', { attributes: { lang: '' } }),
+    record('p2', 'span', { attributes: { lang: '   ' } })
+  ]);
+  const result = await evaluate('part-language', value);
+  assert.equal(result.outcome, 'inapplicable');
+  assert.deepEqual(result.targets, []);
+});
+
+test('frame identificado por aria-label não é acusado de falta de título', async () => {
+  const value = snapshot([
+    record('f1', 'iframe', { attributes: { 'aria-label': 'Mapa da unidade' }, accessibleName: 'Mapa da unidade' }),
+    record('f2', 'iframe', { attributes: {}, accessibleName: '' })
+  ]);
+  const result = await evaluate('frame-title', value);
+  assert.equal(result.outcome, 'failed');
+  assert.deepEqual(result.targets.map(item => item.nodeId), ['f2']);
+  assert.equal((await evaluate('frame-title', snapshot([value.nodes[0]]))).outcome, 'cantTell');
+});
+
+test('main e banner de um iframe não duplicam as regiões da página', async () => {
+  const value = snapshot([
+    record('m1', 'main', { role: 'main' }),
+    record('b1', 'header', { role: 'banner' }),
+    record('m2', 'main', { role: 'main', frameId: 'f-1', framePath: ['n-9'] }),
+    record('b2', 'header', { role: 'banner', frameId: 'f-1', framePath: ['n-9'] })
+  ]);
+  assert.equal((await evaluate('unique-landmarks', value)).outcome, 'passed');
+  assert.equal((await evaluate('landmark-unique-names', value)).outcome, 'passed');
+  const duplicated = await evaluate('unique-landmarks', snapshot([
+    record('m1', 'main', { role: 'main' }),
+    record('m2', 'main', { role: 'main' })
+  ]));
+  assert.equal(duplicated.outcome, 'failed');
+});
+
+test('a ordem de cabeçalhos é avaliada dentro de cada documento', async () => {
+  const value = snapshot([
+    record('h1', 'h1', { role: 'heading', headingLevel: 1 }),
+    record('h2', 'h2', { role: 'heading', headingLevel: 2 }),
+    record('fh1', 'h1', { role: 'heading', headingLevel: 1, frameId: 'f-1', framePath: ['n-9'] }),
+    record('fh2', 'h2', { role: 'heading', headingLevel: 2, frameId: 'f-1', framePath: ['n-9'] }),
+    record('h3', 'h3', { role: 'heading', headingLevel: 3 })
+  ]);
+  assert.equal((await evaluate('heading-order', value)).outcome, 'cantTell');
+  const skipped = await evaluate('heading-order', snapshot([
+    record('h1', 'h1', { role: 'heading', headingLevel: 1 }),
+    record('fh3', 'h3', { role: 'heading', headingLevel: 3, frameId: 'f-1', framePath: ['n-9'] }),
+    record('fh5', 'h5', { role: 'heading', headingLevel: 5, frameId: 'f-1', framePath: ['n-9'] })
+  ]));
+  assert.equal(skipped.outcome, 'failed');
+  assert.deepEqual(skipped.targets.map(item => item.nodeId), ['fh5']);
+});
+
+test('papéis que ARIA in HTML permite em aside e nav não são acusados como região inválida', async () => {
+  const value = snapshot([
+    record('nota1', 'aside', { attributes: { role: 'note' } }),
+    record('nota2', 'aside', { attributes: { role: 'note' } }),
+    record('busca', 'aside', { attributes: { role: 'search' }, accessibleName: 'Buscar' }),
+    record('menu', 'nav', { attributes: { role: 'menubar' } })
+  ]);
+  const semantics = await evaluate('landmark-semantics', value);
+  assert.equal(semantics.outcome, 'passed');
+  assert.deepEqual(semantics.targets, []);
+  // As duas notas não são regiões: não há "nome repetido de região" a cobrar delas.
+  assert.equal((await evaluate('landmark-unique-names', value)).outcome, 'passed');
+  // Papel não permitido continua falha.
+  const invalid = await evaluate('landmark-semantics', snapshot([
+    record('nav', 'nav', { attributes: { role: 'button' } }),
+    record('main', 'main', { attributes: { role: 'region' } })
+  ]));
+  assert.equal(invalid.outcome, 'failed');
+  assert.deepEqual(invalid.targets.map(item => item.nodeId), ['nav', 'main']);
+});
