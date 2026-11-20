@@ -262,7 +262,7 @@ function publicLeakExpression(rawUrl) {
     return {
       forbidden:forbidden.filter(value=>text.includes(value)),
       evidenceImages:document.querySelectorAll(
-        '[data-report-evidence-preview] img.evidence-media, [data-report-evidence-preview] svg.evidence-media image'
+        '[data-report-example] svg.evidence-media'
       ).length,
       rasterDataUrls:(text.match(/data:image\\/(?:png|jpeg|webp);base64,/giu)||[]).length
     };
@@ -275,12 +275,12 @@ async function openAndProveReport(extension, panel, auditId, rawUrl, expected, r
   resources.report = report;
   const state = await extension.waitForValue(report, `(() => ({
     ready:Boolean(document.querySelector('button[data-report-export]')),
-    issues:document.querySelectorAll('[data-report-issue]').length,
+    issues:document.querySelectorAll('[data-report-item-card]').length,
     text:document.body?.textContent??'',
-    limitationHeadline:document.querySelector('[data-report-limitations] summary')?.textContent??''
+    limitationHeadline:document.querySelector('[data-report-limitations]')?.textContent??''
   }))()`, value => value?.ready === true && value?.issues > 0, { timeoutMs: 30_000, intervalMs: 50 });
-  assert.match(state.text, /WCAG 2\.2:/u);
-  assert.match(state.text, /ABNT NBR 17225:/u);
+  assert.match(state.text, /WCAG /u);
+  assert.match(state.text, /ABNT /u);
   if (expected.limitation) assert.match(state.text, expected.limitation);
   // A alternância acima é satisfeita pela ENTRADA CODIFICADA, que sempre existe na lista: por isso
   // ela não provava que a cláusula em linguagem simples chegou ao artefato entregue — o Minor 5 da

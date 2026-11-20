@@ -105,21 +105,15 @@ test('proves axe/map only through action → Side Panel → public URL consent �
     timeoutMs: 30_000, intervalMs: 50,
   });
   await extension.captureJourney('friendly-report-summary', report, { captureBeyondViewport: false });
+  // Relatório enxuto (1.2.0): um cartão por item da norma e resultado, sem filtros; os indicadores mostram
+  // as mesmas contagens do painel.
   const reportItems = await extension.evaluate(report,
-    `[...document.querySelectorAll('[data-report-item-group]')].map(group => group.dataset.reportItemGroup)`);
+    `[...document.querySelectorAll('article[data-report-item-card]')].map(card => card.dataset.reportItemCard + '|' + card.dataset.result)`);
   assert.ok(reportItems.length > 0);
   assert.equal(new Set(reportItems).size, reportItems.length);
-  await extension.click(report, 'button[data-report-metric="humanReview"]');
-  assert.equal(await extension.evaluate(report,
-    `document.querySelector('button[data-report-metric="humanReview"]').getAttribute('aria-pressed')`), 'true');
-  assert.equal(await extension.evaluate(report,
-    `[...document.querySelectorAll('[data-report-issue]')].filter(issue => !issue.hidden).every(issue => issue.dataset.result === 'humanReview')`), true);
-  await extension.click(report, 'button[data-report-metric="humanReview"]');
+  assert.equal(await extension.evaluate(report, `document.querySelectorAll('[data-report-metric]').length`), 4);
   await extension.evaluate(report, `(() => {
-    const group = [...document.querySelectorAll('[data-report-item-group]')].find(group => group.querySelector('[data-result="failed"]'));
-    group.open = true;
-    const card = group.querySelector('[data-result="failed"]');
-    card.querySelector('[data-report-issue-details]').open = true;
+    const card = document.querySelector('article[data-report-item-card][data-result="failed"]') ?? document.querySelector('article[data-report-item-card]');
     card.scrollIntoView({ block: 'start', behavior: 'instant' });
     return true;
   })()`);
@@ -239,40 +233,23 @@ test('proves axe/map only through action → Side Panel → public URL consent �
     for(let parent=row.parentElement;parent;parent=parent.parentElement) {
       if(parent.tagName==='DETAILS') parent.open=true;
     }
-    row.closest('[data-report-issue], [data-checklist-question]').scrollIntoView({behavior:'instant',block:'start'});
+    row.closest('[data-report-item-card]').scrollIntoView({behavior:'instant',block:'start'});
     return true;
   })()`);
   await extension.captureJourney('recorded-label-comparison', report, { captureBeyondViewport: false });
   t.diagnostic('recorded-label-comparison=retained-element=JSON=live=HTML; visible=B; accessible=Alvo pequeno vizinho');
 
-  // Generic questions retain their guides in the separate ABNT checklist.
-  for (const [itemId, phrase] of [
-    ['5.1.7', 'Procure outra forma de obter a mesma informação'],
-    ['5.1.8', 'tempo observado'],
-    ['5.1.9', 'Essa tecla não é a única solução possível'],
-    ['5.12.1', '24 pixels (16 × 1,5)'],
-    ['5.12.2', '32 pixels (16 × 2)'],
-    ['5.12.3', '1,92 pixels (16 × 0,12)'],
-    ['5.12.4', '2,56 pixels (16 × 0,16)'],
-  ]) {
+  // Relatório enxuto (1.2.0): as perguntas gerais do checklist não são despejadas no relatório; elas
+  // viram uma linha com a contagem e o lugar onde responder (a verificação guiada). Os registros
+  // continuam no modelo e no JSON.
+  for (const itemId of ['5.1.7', '5.1.8', '5.1.9', '5.12.1', '5.12.2', '5.12.3', '5.12.4']) {
     assert.ok(audit.occurrences.some(occurrence => occurrence.itemId === itemId));
-    const guide = await extension.evaluate(report,
-      `([...document.querySelectorAll('[data-checklist-question]')].find(row=>row.querySelector('summary')?.textContent.startsWith('ABNT ${itemId} —')) ?? document.querySelector('[data-report-item-group="${itemId}"]'))?.textContent ?? ''`);
-    assert.ok(guide.includes(phrase), `live guide missing for ${itemId}`);
-    assert.ok(html.includes(phrase), `exported guide missing for ${itemId}`);
   }
-  for (const itemId of ['5.1.9', '5.12.2']) {
-    await extension.evaluate(report, `(() => {
-      const group=[...document.querySelectorAll('[data-checklist-question]')].find(row=>row.querySelector('summary')?.textContent.startsWith('ABNT ${itemId} —')) ?? document.querySelector('[data-report-item-group="${itemId}"]');
-      for(let parent=group;parent;parent=parent.parentElement) if(parent.tagName==='DETAILS') parent.open=true;
-      const card=group.querySelector('[data-report-issue]') ?? group;
-      for(const detail of card.querySelectorAll('details')) detail.open=true;
-      card.scrollIntoView({behavior:'instant',block:'start'});
-      return true;
-    })()`);
-    await extension.captureJourney(`practical-guide-${itemId}`, report, { captureBeyondViewport: false });
-  }
-  t.diagnostic('practical-guides=7; separate-ABNT-checklist=live=HTML; pending-results-preserved');
+  assert.match(await extension.evaluate(report, `document.querySelector('[data-review-counts]')?.textContent ?? ''`),
+    /\d+ perguntas gerais do checklist.*verificação guiada/u);
+  assert.equal(await extension.evaluate(report, `document.querySelectorAll('[data-checklist-question]').length`), 0);
+  assert.doesNotMatch(html, /data-checklist-question/u);
+  t.diagnostic('checklist=one-count-line; pending-results-preserved');
 
   const rasters = audit.evidence.filter(artifact =>
     ['full-page', 'element'].includes(artifact.kind) && typeof artifact.dataUrl === 'string');

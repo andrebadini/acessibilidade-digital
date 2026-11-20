@@ -39,7 +39,7 @@ const knownOccurrence = Object.freeze({
   ruleId: 'axe.button-name', wcag: '4.1.2', abnt: '5.13.10', outcome: 'cantTell',
   selectors: Object.freeze(['button#missing-name', 'html > body > main > button']),
 });
-const canonicalReportTitle = 'Relatório de auditoria — Audita Acessibilidade';
+const canonicalReportTitle = 'Relatório de acessibilidade digital — Audita Acessibilidade';
 // A seção "Mapa do teclado" entrou antes de matriz e metodologia, então a posição da metodologia
 // deixou de ser fixa. Localizar pelo título mantém o roteiro válido quando outra seção é somada.
 const exportMime = Object.freeze({
@@ -1451,7 +1451,7 @@ async function openLiveReport(extension, panel, auditId, minimumImages, identity
   // stall a large report. Inspect its complete surface once it has rendered.
   const ready = await step('READY', () => extension.waitForValue(report, `(() => ({
     ready:Boolean(document.querySelector('button[data-report-export]')),
-    issues:document.querySelectorAll('[data-report-issue]').length,
+    issues:document.querySelectorAll('[data-report-item-card]').length,
     status:document.querySelector('#review-status')?.textContent??''
   }))()`, value => value?.ready === true && value?.issues > 0 ||
     /não foi possível|não autorizad|não encontrad/iu.test(value?.status??''), {
@@ -1762,7 +1762,7 @@ async function exportFourFormats(extension, report, auditId, downloadDirectory, 
     assert.equal(technical.exportDeliveryIdentity.modelRevision, reviewedIdentity.modelRevision);
     assert.equal(technical.audit.reviewDecisions.length, 1);
     assert.equal(technical.audit.reviewDecisions[0].note, 'Barreira confirmada no teste local');
-    assert.match(html, /<details\b[^>]*\bdata-review-history(?:\s|=|>)/u);
+    assert.match(html, /<table\b[^>]*\bdata-review-history(?:\s|=|>)/u);
     assert.ok(html.includes('Avaliadora QA') && html.includes('Barreira confirmada no teste local'));
   }
   const occurrence = technical.audit?.occurrences?.find(candidate =>
@@ -1789,7 +1789,7 @@ async function exportFourFormats(extension, report, auditId, downloadDirectory, 
   const requiredHeaders = ['csv_schema_version', 'audit_id', 'source_rule_id', 'nbr_item_ref',
     'item_wcag_refs', 'source_wcag_refs', 'tested_wcag_refs', 'wcag_refs',
     'section_508_refs', 'consumer_basis_ref',
-    'export_delivery_identity_type', 'export_delivery_audit_id', 'export_delivery_model_hash',
+    'export_delivery_identity_type', 'export_delivery_audit_id',
     'review_answer', 'review_decided_at', 'reviewed_item_outcome', 'review_note'];
   assert.equal(requiredHeaders.every(header => headers.includes(header)), true);
   const record = rows.slice(1).map(values => Object.fromEntries(headers.map((header, index) => [header, values[index]])))
@@ -1802,7 +1802,7 @@ async function exportFourFormats(extension, report, auditId, downloadDirectory, 
     .map(value => ({ source_rule_id: value.source_rule_id, item_wcag_refs: value.item_wcag_refs,
       source_wcag_refs: value.source_wcag_refs, tested_wcag_refs: value.tested_wcag_refs, wcag_refs: value.wcag_refs,
       outcome: value.outcome, classification: value.classification }))));
-  assert.equal(record.csv_schema_version, 'audita-occurrences-v3');
+  assert.equal(record.csv_schema_version, 'audita-occurrences-v4');
   assert.equal(record.outcome, knownOccurrence.outcome);
   assert.equal(record.source_wcag_refs.split(';').includes(knownOccurrence.wcag), true);
   // N-3 da revisão da 1.1.49: estas quatro asserções existiam antes da migração, continuam verdadeiras no
@@ -1814,7 +1814,8 @@ async function exportFourFormats(extension, report, auditId, downloadDirectory, 
   assert.equal(record.audit_id, auditId);
   assert.equal(record.export_delivery_identity_type, 'ExportDeliveryIdentityV1');
   assert.equal(record.export_delivery_audit_id, auditId);
-  assert.match(record.export_delivery_model_hash, /^[a-f0-9]{64}$/u);
+  // 1.2.0: o CSV não traz impressões digitais; a identidade da entrega com o hash fica no JSON.
+  assert.equal(headers.some(header => /hash/u.test(header)), false);
 
   const pdf = artifacts.get('pdf').bytes;
   assert.equal(pdf.subarray(0, 5).toString('ascii'), '%PDF-');

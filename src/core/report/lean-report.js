@@ -308,8 +308,13 @@ export function projectLeanReport(view) {
   const tabIds = new Set(tabRows.map(row => row.occurrenceId));
   const answeredTab = tabRows.filter(row => row.answer);
   const decisions = (view.reviewHistory ?? []).filter(entry => !tabIds.has(entry.occurrenceId));
-  const pendingChecklist = (view.checklist ?? []).filter(card => !liftedChecklist.has(card.checkKey) &&
-    (card.occurrences.length === 0 || card.occurrences.some(occurrence => !occurrence.decision))).length;
+  const pendingCards = (view.checklist ?? []).filter(card => !liftedChecklist.has(card.checkKey) &&
+    (card.occurrences.length === 0 || card.occurrences.some(occurrence => !occurrence.decision)));
+  const pendingChecklist = pendingCards.length;
+  const checklistPages = new Map();
+  for (const card of (view.checklist ?? []).filter(card => !liftedChecklist.has(card.checkKey))) {
+    checklistPages.set(card.pageId, (checklistPages.get(card.pageId) ?? 0) + card.occurrences.length);
+  }
   const tabProgress = view.tabReading?.progress ?? { total: tabRows.length, answered: answeredTab.length };
   const matrixRows = [...view.matrix].sort((left, right) => compareItemIds(left.id, right.id));
   const chapters = new Map();
@@ -359,6 +364,7 @@ export function projectLeanReport(view) {
       tabFinding: typeof view.tabReading?.findingText === 'string' ? view.tabReading.findingText : '',
       answered: decisions.length + answeredTab.length,
       pendingChecklist,
+      checklistOccurrences: pageTokens(checklistPages),
       pendingSuspects: suspects.length,
       pendingTab: Math.max(0, (tabProgress.total ?? 0) - (tabProgress.answered ?? 0)),
     },
@@ -379,15 +385,24 @@ export function projectLeanReport(view) {
   };
 }
 
+// Ocorrências por página, num atributo (não é texto legível): é como a tela e os testes de lote conferem
+// que nenhuma página ficou de fora sem o relatório listar cada ocorrência (a lista completa é o CSV).
+function pageTokens(counts) {
+  return [...counts].sort(([left], [right]) => left.localeCompare(right)).map(([pageId, count]) => `${pageId}:${count}`).join(' ');
+}
+
 function buildCard({ itemId, result, checks }, evidenceById, boardByItem) {
   const occurrences = [];
   const seen = new Set();
+  const pageCounts = new Map();
   for (const check of checks) {
     for (const occurrence of check.occurrences) {
       if (seen.has(occurrence.occurrenceId)) continue;
       seen.add(occurrence.occurrenceId);
       occurrences.push(occurrence);
+      pageCounts.set(check.issue.pageId, (pageCounts.get(check.issue.pageId) ?? 0) + 1);
     }
+    if (!pageCounts.has(check.issue.pageId)) pageCounts.set(check.issue.pageId, 0);
   }
   const official = ITEM_BY_ID.get(itemId);
   const title = official?.title ?? checks[0].issue.title;
@@ -425,7 +440,7 @@ function buildCard({ itemId, result, checks }, evidenceById, boardByItem) {
       : consolidatedCitationParagraph({ item: { id: itemId, title: boardEntry.title }, findings: findingsForCitation }))
     : '';
   const comparisons = itemId === '5.13.7'
-    ? recordedLabelComparisons(itemId, examples.map(example => example.evidence)).map(row => row.text) : [];
+    ? recordedLabelComparisons(itemId, examples.map(example => example.evidence)) : [];
   return {
     itemId, title, result, impact,
     classification: official?.classification ?? null,
@@ -444,6 +459,7 @@ function buildCard({ itemId, result, checks }, evidenceById, boardByItem) {
     moreElements: Math.max(0, elementKeys.size - examples.length),
     citation,
     checkKeys: checks.map(check => check.issue.checkKey),
+    pageOccurrences: pageTokens(pageCounts),
   };
 }
 
@@ -627,7 +643,7 @@ function highlightControl(occurrenceId, context) {
 function findingCardTree(card, view, options) {
   const tone = card.result === 'failed' ? 'failed' : 'advisory';
   const rows = [['O que foi encontrado', card.found], ['Quem é afetado', card.affected], ['Como corrigir', card.fix]];
-  return h('article', { class: `finding-card finding-card--${card.result}`, id: itemAnchor(card.itemId), 'data-report-item-card': card.itemId, 'data-result': card.result, tabindex: '-1' },
+  return h('article', { class: `finding-card finding-card--${card.result}`, id: itemAnchor(card.itemId), 'data-report-item-card': card.itemId, 'data-result': card.result, 'data-page-occurrences': card.pageOccurrences, tabindex: '-1' },
     h('h4', { class: 'finding-card__title' }, card.itemId === NO_ITEM ? card.title : h('span', {}, h('span', { class: 'finding-card__item' }, card.itemId), ` ${card.title}`)),
     h('p', { class: 'pill-row', 'data-report-card-pills': '' },
       resultPill(card.result), impactBadge(card.impact),
@@ -635,7 +651,7 @@ function findingCardTree(card, view, options) {
       card.wcag.length ? pill('wcag', `WCAG ${card.wcag.join(', ')}`) : null,
       pill('count', plural(card.elementCount, 'elemento', 'elementos'))),
     h('dl', { class: 'finding-card__facts' }, rows.map(([label, value]) => h('div', { class: 'finding-fact' }, h('dt', {}, label), h('dd', {}, value)))),
-    card.comparisons.map(text => h('p', { class: 'muted', 'data-report-label-comparison': '' }, text)),
+    card.comparisons.map(row => h('p', { class: 'muted', 'data-report-label-comparison': row.evidenceId }, row.text)),
     examplesTree(card, view, options, tone),
     card.citation ? h('div', { class: 'citation', 'data-findings-citation-block': 'item' },
       h('p', { class: 'citation__title' }, 'Texto para citação'),
@@ -644,14 +660,14 @@ function findingCardTree(card, view, options) {
 }
 
 function suspectCardTree(card, view, options) {
-  return h('article', { class: 'suspect-card', id: itemAnchor(card.itemId), 'data-report-item-card': card.itemId, 'data-result': 'humanReview', tabindex: '-1' },
+  return h('article', { class: 'suspect-card', id: itemAnchor(card.itemId), 'data-report-item-card': card.itemId, 'data-result': 'humanReview', 'data-page-occurrences': card.pageOccurrences, tabindex: '-1' },
     h('h4', { class: 'suspect-card__title' }, card.itemId === NO_ITEM ? card.title : `${card.itemId} ${card.title}`),
     h('p', { class: 'pill-row' }, resultPill('humanReview'), impactBadge(card.impact, true), pill('count', plural(card.elementCount, 'elemento', 'elementos'))),
     h('p', { class: 'suspect-card__question' }, h('strong', {}, 'Pergunta a responder: '), card.question),
     card.genericSignal && card.check
       ? h('p', { class: 'suspect-card__signal' }, h('strong', {}, 'O que conferir: '), card.check)
       : h('p', { class: 'suspect-card__signal' }, h('strong', {}, 'Sinal observado: '), card.found),
-    card.comparisons.map(text => h('p', { class: 'muted', 'data-report-label-comparison': '' }, text)),
+    card.comparisons.map(row => h('p', { class: 'muted', 'data-report-label-comparison': row.evidenceId }, row.text)),
     options.mode === 'print' ? null : examplesTree(card, view, options, 'review'));
 }
 
@@ -666,7 +682,7 @@ function findingsTree(data, view, options) {
     data.suspects.length ? h('div', { class: 'card-stack card-stack--compact', 'data-report-suspects': '' }, data.suspects.map(card => suspectCardTree(card, view, options)))
       : h('p', {}, 'Nenhuma suspeita pendente de confirmação.'),
     h('h3', {}, `Resultados positivos (${data.positives.length})`),
-    data.positives.length ? h('ul', { class: 'positive-list', 'data-report-positives': '' }, data.positives.map(card => h('li', { 'data-report-item-card': card.itemId, 'data-result': 'passed' },
+    data.positives.length ? h('ul', { class: 'positive-list', 'data-report-positives': '' }, data.positives.map(card => h('li', { 'data-report-item-card': card.itemId, 'data-result': 'passed', 'data-page-occurrences': card.pageOccurrences },
       h('span', { class: 'positive-list__icon', 'aria-hidden': 'true' }, '✓'), ` ${card.itemId === NO_ITEM ? '' : `${card.itemId} `}${card.title}`)))
       : h('p', {}, 'Nenhum resultado positivo registrado.'));
 }
@@ -734,7 +750,7 @@ function reviewTree(data, view, options) {
     review.tabFinding && review.tabRows.some(row => row.answer === 'não conforme')
       ? h('p', { class: 'tab-finding', 'data-report-tab-reading-finding': '' }, h('strong', {}, 'Constatação da leitura por Tab: '), review.tabFinding) : null) : null;
   return section(3,
-    h('p', { class: 'review-status', 'data-review-counts': '' },
+    h('p', { class: 'review-status', 'data-review-counts': '', 'data-checklist-occurrences': review.checklistOccurrences },
       h('strong', {}, `Respondido: ${groupedInteger(review.answered)}.`), ' ',
       pending.length ? `Falta responder: ${pending.join(', ')}. ${where}` : 'Nenhuma pergunta pendente.'),
     decisionsTable,

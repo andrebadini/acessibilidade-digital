@@ -1518,8 +1518,16 @@ async function captureReport({ launch, panel, page, directory, attempt, shot }) 
   report.evidenceVisibleBefore = visible.value ?? 0;
 
   // Relatório enxuto (1.2.0): o resumo, e um cartão por item da norma com até três exemplos.
-  const summaryShot = await attempt('captura:06-relatorio-resumo.png', () => captureElementClip(target, directory,
-    '06-relatorio-resumo.png', '[data-report-section="1"]', 0, { maxHeight: 1_600 }));
+  // O tema claro é fixado na captura do resumo: o Chrome da conferência segue a aparência do sistema.
+  const summaryShot = await attempt('captura:06-relatorio-resumo.png', async () => {
+    await command(target, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    try {
+      await sleep(300);
+      return await captureElementClip(target, directory, '06-relatorio-resumo.png', '[data-report-section="1"]', 0, { maxHeight: 1_600 });
+    } finally {
+      await command(target, 'Emulation.setEmulatedMedia', { media: '', features: [{ name: 'prefers-color-scheme', value: '' }] });
+    }
+  });
   if (summaryShot.ok && summaryShot.value) report.screenshots.push(summaryShot.value.name);
   const lean = await attempt('relatorio-enxuto', () => evaluate(target, `(() => {
     const root = document.querySelector('#report-root');

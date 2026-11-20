@@ -607,25 +607,26 @@ async function openAndProveConsolidatedReport(extension, panel, auditId, model) 
   const proof = await extension.waitForValue(report, `(()=>{
     const text=document.documentElement?.outerHTML??'';
     const body=document.body?.textContent??'';
-    const checklistCounts={};
-    for(const row of document.querySelectorAll('[data-checklist-question]')){
-      const pageId=JSON.parse(row.dataset.checklistQuestion)[0];
-      const paragraph=[...row.querySelectorAll('p')].find(p=>p.textContent.startsWith('Registros originais: '));
-      const ids=paragraph.textContent.slice('Registros originais: '.length).split('. Dados e evidências integrais')[0].split(', ').filter(Boolean);
-      checklistCounts[pageId]=(checklistCounts[pageId]??0)+ids.length;
-    }
+    // Relatório enxuto (1.2.0): contagens por página em atributos; a lista completa é o CSV.
+    const pageSum = (attribute, pageId) => [...document.querySelectorAll('[' + attribute + ']')]
+      .flatMap(node => node.getAttribute(attribute).split(' ').filter(Boolean))
+      .map(token => token.split(':')).filter(([page]) => page === pageId).reduce((sum, [, count]) => sum + Number(count), 0);
+    const cardsOf = pageId => [...document.querySelectorAll('[data-report-item-card][data-page-occurrences]')]
+      .filter(node => node.getAttribute('data-page-occurrences').split(' ').some(token => token.startsWith(pageId + ':'))).length;
+    const checklistCounts = Object.fromEntries((document.querySelector('[data-checklist-occurrences]')?.getAttribute('data-checklist-occurrences') ?? '')
+      .split(' ').filter(Boolean).map(token => token.split(':')).map(([page, count]) => [page, Number(count)]));
     const forbidden=${JSON.stringify([queryMarkerA, queryMarkerB, fragmentMarkerA, fragmentMarkerB, ...privateFieldNames])};
     return{
       ready:Boolean(document.querySelector('[data-report-navigation]')&&document.querySelector('[data-report-export]')),
       status:document.querySelector('#review-status')?.textContent??null,
-      page1Issues:document.querySelectorAll('[data-report-issue][data-page="page-1"]').length,
-      page2Issues:document.querySelectorAll('[data-report-issue][data-page="page-2"]').length,
-      page1Occurrences:document.querySelectorAll('[data-report-issue][data-page="page-1"] [data-report-occurrence-technical]').length,
-      page2Occurrences:document.querySelectorAll('[data-report-issue][data-page="page-2"] [data-report-occurrence-technical]').length,
+      page1Issues:cardsOf('page-1'),
+      page2Issues:cardsOf('page-2'),
+      page1Occurrences:pageSum('data-page-occurrences','page-1'),
+      page2Occurrences:pageSum('data-page-occurrences','page-2'),
       checklistCounts,
-      evidenceImages:document.querySelectorAll('[data-evidence-preview-image],img.evidence-media').length,
-      wcag:/WCAG 2\.2:/u.test(body),
-      abnt:/ABNT NBR 17225:/u.test(body),
+      evidenceImages:document.querySelectorAll('[data-evidence-preview-image],img.evidence-media,svg.evidence-media').length,
+      wcag:/WCAG /u.test(body),
+      abnt:/ABNT /u.test(body),
       forbidden:forbidden.filter(value=>text.includes(value))
     };
   })()`, value => typeof value?.status === 'string' && value.status !== 'Carregando a auditoria.', {
