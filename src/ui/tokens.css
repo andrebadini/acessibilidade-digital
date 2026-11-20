@@ -1,0 +1,134 @@
+/*
+ * Linguagem visual 1.2.0 — tokens compartilhados pelas páginas da extensão (painel, relatório no app,
+ * exportação e leitura por Tab). Cada página importa este arquivo com `@import "../ui/tokens.css";`.
+ *
+ * O relatório EXPORTADO (HTML/PDF) não importa este arquivo: ele é autocontido, tem CSP por hash e fica
+ * sempre no tema claro; os mesmos valores do tema claro são repetidos em `src/core/report/report.css.js`.
+ *
+ * Contraste conferido (WCAG 2.2, 1.4.3 e 1.4.11): texto ≥ 4,5:1 sobre a superfície do mesmo tema;
+ * bordas de controle e anel de foco ≥ 3:1. Nenhum estado é comunicado só por cor: use ícone e rótulo.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* Texto e superfícies */
+  --ink: #0f1b2d;
+  --ink-2: #42526a;
+  --surface: #ffffff;
+  --canvas: #f4f6f9;
+  --raised: #ffffff;
+  --sunken: #eef1f5;
+
+  /* Marca e ação */
+  --brand: #0b3a6f;
+  --brand-deep: #072a52;
+  --on-brand: #ffffff;
+  --action: #0a5fb4;
+  --action-hover: #084c91;
+  --on-action: #ffffff;
+
+  /* Linhas */
+  --line: #d5dde6;
+  --line-strong: #6b7c8f;
+
+  /* Estados: texto e fundo */
+  --fail: #a3261f;
+  --fail-bg: #fdeeec;
+  --warn: #7a5200;
+  --warn-bg: #fff6df;
+  --ok: #17663a;
+  --ok-bg: #e8f5ec;
+  --info: #0a5fb4;
+  --info-bg: #eaf2fb;
+  --neutral: #42526a;
+  --neutral-bg: #eef1f5;
+
+  /* Impacto (sempre acompanhado do rótulo em texto) */
+  --impact-critical: #7f1d1d;
+  --impact-serious: #a3261f;
+  --impact-moderate: #7a5200;
+  --impact-minor: #42526a;
+
+  /* Foco */
+  --focus: #8b2f00;
+  --focus-halo: #ffffff;
+
+  /* Forma e espaço */
+  --radius-s: 6px;
+  --radius-m: 10px;
+  --radius-l: 14px;
+  --shadow-1: 0 1px 2px rgb(15 27 45 / 0.06), 0 4px 12px rgb(15 27 45 / 0.06);
+  --shadow-2: 0 2px 4px rgb(15 27 45 / 0.08), 0 12px 28px rgb(15 27 45 / 0.12);
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Tipografia */
+  --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-xs: 12px;
+  --text-s: 13px;
+  --text-m: 14px;
+  --text-l: 16px;
+  --text-xl: 18px;
+  --text-2xl: 22px;
+  --text-3xl: 28px;
+
+  /* Movimento */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --fast: 150ms;
+  --slow: 200ms;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #e8eef5;
+    --ink-2: #b4c0cf;
+    --surface: #141f2e;
+    --canvas: #0e1621;
+    --raised: #1b2838;
+    --sunken: #101a27;
+
+    --brand: #9cc7ff;
+    --brand-deep: #0b2545;
+    --on-brand: #ffffff;
+    --action: #8cc0ff;
+    --action-hover: #b3d6ff;
+    --on-action: #0b1a2c;
+
+    --line: #2b3a4d;
+    --line-strong: #7f91a6;
+
+    --fail: #ffb3ab;
+    --fail-bg: #3a1614;
+    --warn: #ffd98a;
+    --warn-bg: #33270a;
+    --ok: #9fe0b5;
+    --ok-bg: #10301c;
+    --info: #a9d1ff;
+    --info-bg: #10283f;
+    --neutral: #c2ccd8;
+    --neutral-bg: #1f2b3a;
+
+    --impact-critical: #ffb3ab;
+    --impact-serious: #ffc2a8;
+    --impact-moderate: #ffd98a;
+    --impact-minor: #c2ccd8;
+
+    --focus: #ffb48a;
+    --focus-halo: #0e1621;
+
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4), 0 4px 12px rgb(0 0 0 / 0.3);
+    --shadow-2: 0 2px 4px rgb(0 0 0 / 0.5), 0 12px 28px rgb(0 0 0 / 0.45);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fast: 0ms;
+    --slow: 0ms;
+  }
+}
