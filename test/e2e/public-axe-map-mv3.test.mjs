@@ -387,8 +387,12 @@ test('proves axe/map only through action → Side Panel → public URL consent �
   assert.equal(rendered.fingerprints, false, '1.2.0: o mapa na tela não mostra impressões digitais');
   assert.equal(rendered.horizontalOverflow, false);
   await extension.evaluate(report, `document.querySelector('[data-announcement-map-page="page-1"]').scrollIntoView({ behavior: 'instant', block: 'start' })`);
-  await extension.waitForValue(report,
-    `Math.abs(document.querySelector('[data-announcement-map-page="page-1"]').getBoundingClientRect().top) < 2`, Boolean);
+  // 1.2.0: a página do relatório reserva espaço para a navegação fixa (`scroll-padding-top`), para o
+  // destino de uma rolagem não ficar escondido sob ela; o cartão para logo abaixo dessa faixa, não no 0.
+  await extension.waitForValue(report, `(() => {
+    const reserva = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    return Math.abs(document.querySelector('[data-announcement-map-page="page-1"]').getBoundingClientRect().top - reserva) < 2;
+  })()`, Boolean);
   await extension.captureJourney('report-reader-map', report, { captureBeyondViewport: false });
   assert.match(html, /data-announcement-map-page="page-1"/u);
   assert.equal(html.includes(map.hash), false);

@@ -23,6 +23,7 @@ import { KEYBOARD_MAP_INTRO, KEYBOARD_MAP_TAB_HELP, keyboardMapCountsText, keybo
 import { HUMAN_REVIEW_EMPTY } from './human-review-presentation.js';
 import { marksCropParts } from './review-marks-presentation.js';
 import { listedLimitations, viewportSummary } from './text-policy.js';
+import { glyphSvgAttributes } from './glyph-icons.js';
 
 export const LEAN_REPORT_TITLE = 'Relatório de acessibilidade digital';
 export const LEAN_REPORT_DISCLAIMER = 'Resultado automático no escopo observado; não é certificação de conformidade.';
@@ -532,12 +533,18 @@ function mediaFor(evidence, allEvidence, treatment, images, accessibleName) {
 // Peças visuais
 // ------------------------------------------------------------------------------------------------
 
+// ✕ e ✓ desenhados em SVG (veja `glyph-icons.js`); os demais símbolos continuam texto.
+function glyph(symbol) {
+  const attributes = glyphSvgAttributes(symbol);
+  return attributes ? h('svg', attributes.svg, h('path', attributes.path)) : symbol;
+}
+
 function pill(kind, text, extra = {}) { return h('span', { class: `pill pill--${kind}`, ...extra }, text); }
 
 function resultPill(result) {
   const tone = TONE[result];
   return h('span', { class: `pill pill--${result}`, 'data-result-pill': result },
-    h('span', { class: 'pill__icon', 'aria-hidden': 'true' }, tone.icon), ` ${tone.label}`);
+    h('span', { class: 'pill__icon', 'aria-hidden': 'true', 'data-symbol': tone.icon }, glyph(tone.icon)), ` ${tone.label}`);
 }
 
 function impactBadge(impact, pending = false) {
@@ -576,7 +583,7 @@ function segmentedBar(scoreboard) {
     h('h3', {}, `Requisitos obrigatórios da norma (${scoreboard.requirements})`),
     h('svg', { class: 'segmented-bar', viewBox: '0 0 1000 28', preserveAspectRatio: 'none', role: 'img', 'aria-label': scoreboardSentence(scoreboard), focusable: 'false' }, rects),
     h('ul', { class: 'bar-legend' }, parts.map(([tone, icon, label, count]) => h('li', { class: `bar-legend__item bar-legend__item--${tone}`, 'data-findings-tone': tone },
-      h('span', { class: 'bar-legend__key', 'aria-hidden': 'true' }, icon), h('span', { class: 'bar-legend__label' }, label), ' ',
+      h('span', { class: 'bar-legend__key', 'aria-hidden': 'true', 'data-symbol': icon }, glyph(icon)), h('span', { class: 'bar-legend__label' }, label), ' ',
       h('strong', { class: 'bar-legend__value' }, groupedInteger(count))))));
 }
 
@@ -615,7 +622,7 @@ function headerTree(data, mode) {
 function summaryTree(data) {
   return section(0,
     h('div', { class: 'kpi-grid', 'data-report-metrics': '' }, data.kpis.map(kpi => h('div', { class: `kpi kpi--${kpi.group}`, 'data-report-metric': kpi.group },
-      h('span', { class: 'kpi__icon', 'aria-hidden': 'true' }, kpi.icon),
+      h('span', { class: 'kpi__icon', 'aria-hidden': 'true', 'data-symbol': kpi.icon }, glyph(kpi.icon)),
       h('strong', { class: 'kpi__value' }, groupedInteger(kpi.value)),
       h('span', { class: 'kpi__label' }, kpi.label),
       h('span', { class: 'kpi__detail' }, kpi.detail)))),
@@ -634,7 +641,10 @@ function prioritiesTree(data) {
     return section(1, h('p', { 'data-report-priorities-empty': '' }, 'Nenhuma não conformidade ou alerta a corrigir no que foi observado. Confira as suspeitas a confirmar.'));
   }
   return section(1,
-    h('ol', { class: 'priority-list', 'data-report-priorities': '' }, data.priorities.map(card => h('li', { class: `priority priority--${card.result}`, 'data-report-priority': card.itemId },
+    h('ol', { class: 'priority-list', 'data-report-priorities': '' }, data.priorities.map((card, index) => h('li', { class: `priority priority--${card.result}`, 'data-report-priority': card.itemId },
+      // O número da prioridade é um elemento de verdade (a lista numerada já o diz ao leitor de tela). Um
+      // ::before com contador por cima do cartão impedia o axe de medir o contraste dos textos ao lado.
+      h('span', { class: 'priority__rank', 'aria-hidden': 'true' }, String(index + 1)),
       h('div', { class: 'priority__head' },
         h('a', { class: 'priority__title', href: `#${itemAnchor(card.itemId)}` }, card.title),
         h('span', { class: 'pill-row' },
@@ -710,7 +720,7 @@ function findingsTree(data, view, options) {
       : h('p', {}, 'Nenhuma suspeita pendente de confirmação.'),
     h('h3', {}, `Resultados positivos (${data.positives.length})`),
     data.positives.length ? h('ul', { class: 'positive-list', 'data-report-positives': '' }, data.positives.map(card => h('li', { 'data-report-item-card': card.itemId, 'data-result': 'passed', 'data-page-occurrences': card.pageOccurrences, ...(card.alsoIn ? { 'data-report-also': card.alsoIn } : {}) },
-      h('span', { class: 'positive-list__icon', 'aria-hidden': 'true' }, '✓'), ` ${card.itemId === NO_ITEM ? '' : `${card.itemId} `}${card.title}`,
+      h('span', { class: 'positive-list__icon', 'aria-hidden': 'true', 'data-symbol': '✓' }, glyph('✓')), ` ${card.itemId === NO_ITEM ? '' : `${card.itemId} `}${card.title}`,
       card.alsoIn ? h('span', { class: 'positive-list__also' }, ' — ', h('a', { href: `#${itemAnchor(card.itemId)}` }, ALSO_IN_TEXT[card.alsoIn])) : null)))
       : h('p', {}, 'Nenhum resultado positivo registrado.'));
 }

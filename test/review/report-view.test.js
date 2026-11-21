@@ -336,7 +336,18 @@ test('os quatro indicadores mostram as contagens com ícone e rótulo, sem virar
     ['passed', String(view.executive.counts.positive.checkKeys)],
   ]);
   // O estado nunca depende só da cor: cada indicador tem forma (ícone) e rótulo em texto.
-  assert.deepEqual(metrics.map(metric => metric.querySelector('[aria-hidden="true"]').textContent), ['✕', '!', '?', '✓']);
+  // ✕ e ✓ são desenhados em SVG (o axe não mede contraste de caractere de símbolo); ! e ? continuam texto.
+  const icons = metrics.map(metric => metric.querySelector('[aria-hidden="true"]'));
+  assert.deepEqual(icons.map(icon => icon.getAttribute('data-symbol')), ['✕', '!', '?', '✓']);
+  assert.deepEqual(icons.map(icon => icon.textContent), ['', '!', '?', '']);
+  for (const icon of [icons[0], icons[3]]) {
+    assert.equal(icon.querySelector('path')?.getAttribute('stroke'), 'currentColor');
+  }
+  // O número da prioridade é elemento de verdade, não ::before sobreposto ao cartão.
+  const ranks = root.querySelectorAll('[data-report-priority]').map(item => item.querySelector('[aria-hidden="true"]'));
+  assert.ok(ranks.length > 0);
+  assert.deepEqual(ranks.map(rank => rank.textContent), ranks.map((_, index) => String(index + 1)));
+  assert.ok(ranks.every(rank => rank.getAttribute('aria-hidden') === 'true'));
   assert.equal(root.querySelector('[data-report-filter]'), null);
   assert.equal((renderHtmlReport(model, { reportView: view }).match(/data-report-item-card=/gu) ?? []).length,
     root.querySelectorAll('[data-report-item-card]').length);

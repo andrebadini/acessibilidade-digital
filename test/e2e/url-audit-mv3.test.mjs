@@ -117,7 +117,7 @@ test(name, { timeout: 300_000 }, async t => {
   { timeoutMs: 5_000, intervalMs: 25 });
   assert.equal(explicitNoPixels.selected, 'no-pixels');
   assert.equal(explicitNoPixels.disabled, false);
-  assert.match(explicitNoPixels.notice, /sem capturar pixels/iu);
+  assert.match(explicitNoPixels.notice, /não captura pixels/iu);
 
   assert.equal(await extension.evaluate(panel, `(() => {
     const input=document.querySelector('#audit-url');

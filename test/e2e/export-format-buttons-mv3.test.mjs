@@ -27,6 +27,16 @@ async function directoryFiles(extension) {
   return new Set((await readdir(extension.downloadDirectory)).filter(name => !name.startsWith('.')));
 }
 
+async function waitForExportTabsClosed(extension, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const open = (await extension.runtimeContexts({ contextTypes: ['TAB'] }))
+      .filter(context => context.documentUrl?.includes('/src/export/index.html'));
+    if (open.length === 0 || Date.now() >= deadline) return open;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
 function onlyNew(before, after) {
   return [...after].filter(name => !before.has(name));
 }
@@ -107,9 +117,10 @@ test('each report format button downloads only its file, sequential requests sta
   const latest = await readLatestExportState(extension, auditId);
   assert.equal(latest.exportStatus, 'complete', JSON.stringify(latest?.deliveryReceipt?.limitations ?? []));
   assert.deepEqual(latest.deliveryReceipt.formats.map(row => row.format), ['html', 'pdf', 'csv', 'json']);
-  // Os formatos que não usam a aba de impressão não deixaram aba residual para trás.
-  const exportTabs = (await extension.runtimeContexts({ contextTypes: ['TAB'] }))
-    .filter(context => context.documentUrl?.includes('/src/export/index.html'));
+  // Os formatos que não usam a aba de impressão não deixaram aba residual para trás. O recibo
+  // `complete` é gravado antes de o worker confirmar a entrega, e só depois a aba de exportação se
+  // fecha: sob carga isso leva alguns décimos de segundo, por isso a espera tem prazo e não é instantânea.
+  const exportTabs = await waitForExportTabsClosed(extension, 10_000);
   assert.deepEqual(exportTabs, [], 'the export tab must close after a confirmed delivery');
   t.diagnostic(`buttons ok; audit=${auditId}; viewport=${viewport.width}x${viewport.height}; ` +
     `files=${[...(await directoryFiles(extension))].length}`);

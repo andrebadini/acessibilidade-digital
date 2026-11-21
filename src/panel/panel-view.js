@@ -4,11 +4,13 @@ import { decodePngDataUrl } from '../core/evidence/png.js';
 import { WCAG22_LEVELS } from '../core/normative/wcag22.js';
 import { NBR17225_ITEMS } from '../core/normative/nbr17225.js';
 import { impactLabel, impactText } from '../core/report/impact-labels.js';
+import { glyphSvgAttributes } from '../core/report/glyph-icons.js';
 
 // Título do item da norma, para o grupo de resultados dizer do que trata, e não só o número.
 const ABNT_ITEM_TITLES = new Map(NBR17225_ITEMS.map(item => [item.id, item.title]));
 // Ícone + palavra de cada classificação: o estado nunca depende só da cor.
 const CLASSIFICATION_RANK = Object.freeze(['failed', 'alert', 'manual-review', 'passed']);
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 const CLASSIFICATION_SYMBOLS = Object.freeze({
   failed: '✕', alert: '!', 'manual-review': '?', passed: '✓',
 });
@@ -766,8 +768,7 @@ function renderMetrics(document, counts, selected, onEvent) {
     item.addEventListener('click', () => onEvent({
       type: 'FILTER_SET', filter: 'result', values: selected.includes(group) ? [] : [group], focusId: `metric-${group}`,
     }));
-    const icon = span(document, symbol, 'metric-icon');
-    icon.setAttribute('aria-hidden', 'true');
+    const icon = glyphIcon(document, symbol, 'metric-icon');
     const figure = span(document, '', 'metric-figure');
     figure.append(icon, span(document, String(value.checkKeys), 'metric-value'), span(document, ' verificações', 'metric-unit'));
     item.append(
@@ -813,8 +814,7 @@ function renderDistribution(document, counts) {
     }
     const item = document.createElement('li');
     item.className = `legend-${kind}`;
-    const swatch = span(document, symbol, 'legend-swatch');
-    swatch.setAttribute('aria-hidden', 'true');
+    const swatch = glyphIcon(document, symbol, 'legend-swatch');
     const share = total > 0 ? ` (${Math.round(values[index] * 100 / total)}%)` : '';
     item.append(swatch, span(document, `${values[index]} ${values[index] === 1 ? singular : plural}${share}`));
     legend.append(item);
@@ -1059,8 +1059,7 @@ function renderAbntGroups(document, view, emit, onEvent) {
     const itemTitle = ABNT_ITEM_TITLES.get(id);
     const title = id === '__none__' ? 'Sem item ABNT associado' : id === '__unresolved__'
       ? 'Verificações com vários itens associados — consulte o relatório' : `ABNT ${id}`;
-    const icon = span(document, CLASSIFICATION_SYMBOLS[worst], `group-icon group-icon-${worst}`);
-    icon.setAttribute('aria-hidden', 'true');
+    const icon = glyphIcon(document, CLASSIFICATION_SYMBOLS[worst], `group-icon group-icon-${worst}`);
     const text = span(document, '', 'group-text');
     // Os separadores ficam só para leitores de tela: na tela, cada parte ocupa a própria linha.
     const separator = () => span(document, ' · ', 'visually-hidden');
@@ -1597,6 +1596,25 @@ function heading(document, level, value) {
   const element = document.createElement(`h${level}`);
   element.textContent = value;
   return element;
+}
+
+// Ícone decorativo de estado. ✕ e ✓ são desenhados em SVG (veja `glyph-icons.js`); `!`, `?` e `—` ficam
+// como texto. `data-symbol` guarda o símbolo para quem precisa conferir qual ícone foi usado.
+function glyphIcon(document, symbol, className) {
+  // Sem `createElementNS` (documento mínimo), o símbolo continua como texto.
+  const attributes = typeof document.createElementNS === 'function' ? glyphSvgAttributes(symbol) : null;
+  const icon = span(document, attributes ? '' : symbol, className);
+  icon.setAttribute('aria-hidden', 'true');
+  icon.dataset.symbol = symbol;
+  if (attributes) {
+    const svg = document.createElementNS(SVG_NAMESPACE, 'svg');
+    for (const [name, value] of Object.entries(attributes.svg)) svg.setAttribute(name, value);
+    const path = document.createElementNS(SVG_NAMESPACE, 'path');
+    for (const [name, value] of Object.entries(attributes.path)) path.setAttribute(name, value);
+    svg.append(path);
+    icon.append(svg);
+  }
+  return icon;
 }
 
 function span(document, value, className = '') {
