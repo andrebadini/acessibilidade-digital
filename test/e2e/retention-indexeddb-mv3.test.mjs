@@ -527,6 +527,11 @@ async function runPublicBatchRetentionProof({ extension, loopback }) {
       defaultRetentionPreserved = retained.retentionOff && retained.present;
       expiryNotExtendedByExport = retained.expiresAt === stored.expiresAt &&
         retained.firstPersistedAt === stored.firstPersistedAt;
+      // A tela acompanha o recibo da exportação de 1,5 s em 1,5 s e escreve o desfecho no mesmo estado
+      // que o diálogo usa. A pessoa só abre o diálogo depois de ler que os arquivos foram baixados; sem
+      // esperar por isso, o desfecho chegava depois do cancelamento e cobria "Exclusão cancelada.".
+      await extension.waitForValue(report, "document.querySelector('#review-status').textContent",
+        value => /baixad/iu.test(value ?? ''), { timeoutMs: 20_000, intervalMs: 100 });
       await focus(report, '#delete-audit');
       await pressKey(report, 'Enter', 'Enter', 13);
       await extension.waitForValue(report, 'document.activeElement?.id', value => value === 'delete-audit-cancel');
