@@ -265,3 +265,27 @@ test('terminal discard refuses uncorrelated or malformed records and closed inpu
   await assert.rejects(() => store.discardAudit({ auditId }), /BATCH_PROGRESS_DISCARD_DENIED/u);
   assert.equal(indexedDB.inspect('progress-discard-invalid', 'batch-progress-v1', auditId).auditId, 'foreign');
 });
+
+test('conexão fechada pelo navegador é esquecida e a operação seguinte reabre o banco do lote', async () => {
+  const indexedDB = createFakeIndexedDb();
+  const opened = [];
+  const realOpen = indexedDB.open.bind(indexedDB);
+  indexedDB.open = (...args) => {
+    const request = realOpen(...args);
+    const onsuccess = () => opened.push(request.result);
+    let handler = null;
+    Object.defineProperty(request, 'onsuccess', {
+      get: () => handler,
+      set(value) { handler = value === null ? null : (...event) => { onsuccess(); return value(...event); }; },
+    });
+    return request;
+  };
+  const store = createBatchProgressStoreV1({ indexedDB, databaseName: 'progress-closed' });
+  const auditId = 'batch-progress-closed';
+  await store.writeDraft(draft(auditId, 'page-1', 0));
+  assert.equal(opened.length, 1);
+  assert.equal(typeof opened[0].onclose, 'function', 'a conexão precisa ouvir o fechamento forçado');
+  opened[0].onclose();
+  await store.readCompleted({ auditId });
+  assert.equal(opened.length, 2);
+});

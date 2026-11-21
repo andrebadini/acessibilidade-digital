@@ -36,7 +36,13 @@ const status = document.querySelector('#export-status');
 const details = document.querySelector('#export-details');
 const closeRow = document.querySelector('#export-close-row');
 const closeButton = document.querySelector('#export-close');
+const page = document.querySelector('#export-main');
+const formatList = document.querySelector('#export-formats');
 const DOWNLOAD_CLEANUP_RECOVERY_TIMEOUT_MS = 30_000;
+// A exclusividade precisa durar mais que a entrega mais lenta possível: com "Perguntar onde salvar cada
+// arquivo" ligado, cada um dos quatro formatos pode esperar a pessoa por até 3 minutos (12 minutos no
+// total), além do tempo de gerar o PDF. Com 10 minutos, a exportação caía no último arquivo.
+const EXPORT_LEASE_TTL_MS = 20 * 60 * 1000;
 const store = createAuditStore();
 const downloadsAdapter = createDownloadsAdapter(chrome);
 const auditId = normalizeReviewAuditId(new URL(location.href).searchParams.get('auditId'));
@@ -73,6 +79,8 @@ function showOutcome(outcome) {
   document.title = `${outcome.headline} — Audita Acessibilidade`;
   status.setAttribute?.('role', outcome.tone === 'error' ? 'alert' : 'status');
   status.textContent = outcome.headline;
+  if (page?.dataset) page.dataset.tone = ['info', 'warning', 'error'].includes(outcome.tone) ? outcome.tone : 'error';
+  showFormatResults(outcome.results);
   if (details) {
     details.textContent = [...(outcome.lines ?? []), outcome.guidance]
       .filter(value => typeof value === 'string' && value.trim()).join(' ');
@@ -81,6 +89,19 @@ function showOutcome(outcome) {
   const closeControl = closeRow ?? closeButton;
   if (closeControl) closeControl.hidden = false;
   closeButton?.focus?.();
+}
+
+// Uma linha por arquivo pedido (baixado ou não, com o motivo), com ícone e texto.
+function showFormatResults(results) {
+  if (!formatList || typeof document.createElement !== 'function') return;
+  const rows = Array.isArray(results) ? results : [];
+  formatList.replaceChildren(...rows.map(result => {
+    const item = document.createElement('li');
+    item.dataset.ok = String(result.ok === true);
+    item.textContent = result.text;
+    return item;
+  }));
+  formatList.hidden = rows.length === 0;
 }
 
 async function start() {
@@ -119,14 +140,14 @@ async function generate(connected) {
   latestState = { ...(latest?.auditId === auditId ? latest : {}), auditId, exportStatus: 'running', exportRevision: sourceRevision,
     exportAttempt, leaseOwnerId, message: 'Gerando os arquivos do relatório.' };
   await store.claimExportLease(auditId, sourceSnapshotCapability, {
-    ownerId: leaseOwnerId, exportAttempt, now: new Date().toISOString(), ttlMs: 10 * 60 * 1000, latestState,
+    ownerId: leaseOwnerId, exportAttempt, now: new Date().toISOString(), ttlMs: EXPORT_LEASE_TTL_MS, latestState,
   });
   leaseClaimed = true;
   await reconcileStaleDownloads(await store.getExportDeliveryJournal(auditId), downloadsAdapter,
     (entry, outcome) => store.resolveExportDelivery(auditId, { ...entry, now: new Date().toISOString(), outcome }),
     { auditId });
   await store.beginExportDelivery(auditId, sourceSnapshotCapability, {
-    ownerId: leaseOwnerId, exportAttempt, now: new Date().toISOString(), ttlMs: 10 * 60 * 1000,
+    ownerId: leaseOwnerId, exportAttempt, now: new Date().toISOString(), ttlMs: EXPORT_LEASE_TTL_MS,
     latestState: { ...latestState, exportStatus: 'delivering', message: 'Transferindo os arquivos do relatório.' },
   });
   const formatNames = requestedFormats.map(format => format.toUpperCase()).join(', ');
@@ -164,7 +185,10 @@ async function generate(connected) {
   await confirmExportCompletion(connected);
   completionPending = false;
   if (deliveredEverything) {
-    status.textContent = `${describeExportDelivery(persisted?.latest, requestedFormats).headline} O recibo local foi confirmado.`;
+    const delivered = describeExportDelivery(persisted?.latest, requestedFormats);
+    if (page?.dataset) page.dataset.tone = 'info';
+    showFormatResults(delivered.results);
+    status.textContent = delivered.headline;
     await closeOwnTab();
     return;
   }

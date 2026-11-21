@@ -835,6 +835,10 @@ async function runLegacyAudit({
   let tab = null;
   let cdp = null;
   let navigationFreeze = null;
+  // Verdadeiro do momento em que uma captura pode ter alargado o leiaute da página (aquecimento, captura
+  // integral, miniaturas) até a área de renderização ser reposta no fim do trabalho com pixels. Se a
+  // auditoria falha ou é cancelada nesse meio, quem repõe é o `finally`.
+  let viewportRestoreDue = false;
   let fatal = false;
   let recoverableFailure = false;
   let furtherPixelCaptureSuppressed = false;
@@ -926,7 +930,12 @@ async function runLegacyAudit({
     const observedUrl = navigation?.url || await awaitStep(() => chromeAdapter.getFinalUrl?.(tab.id)) || navigationUrl;
     state.finalUrl = projectAuditResourceOrigin(observedUrl);
     state.finalUrlObserved = true;
-    cdp = await awaitStep(() => chromeAdapter.connectCdp(tab.id, { signal }));
+    // O anexo é guardado ANTES da segunda checagem de cancelamento: um cancelamento que chega enquanto o
+    // `chrome.debugger.attach` está em curso não pode deixar o depurador anexado sem dono (o `finally`
+    // só desanexa o que conhece). Com `awaitStep`, o anexo concluído se perdia junto com o `AbortError`.
+    throwIfAborted(signal);
+    cdp = await chromeAdapter.connectCdp(tab.id, { signal });
+    throwIfAborted(signal);
     if (!cdp || typeof cdp.command !== 'function') throw new Error('CDP inválido');
     perfMark('abrir-e-navegar', perfNav, { url: state.requestedUrl });
     // Perfil de chamadas CDP por método, para achar qual comando domina cada fase. Com a medição
@@ -1126,6 +1135,7 @@ async function runLegacyAudit({
     // (docs/qa/mapa-alinhado-1.1.60.md).
     if (chromeAdapter.captureFullPageEnabled !== false) {
       const perfWarmUp = perfBegin();
+      viewportRestoreDue = true;
       try {
         state.fullPageWarmUp = await warmUpFullPageLayout({ cdp, step: awaitStep, signal });
       } catch (error) {
@@ -1153,8 +1163,11 @@ async function runLegacyAudit({
     // Colada na leitura da estrutura: os retângulos lidos acima e os pixels da imagem passam a ser do mesmo
     // estado da página. Nada interativo aconteceu entre uma coisa e outra (o axe e o ambiente vêm antes da
     // coleta; as verificações dinâmicas, depois).
-    if (chromeAdapter.captureFullPageEnabled !== false) {
+    // Coleta que falhou encerra a auditoria logo abaixo: fotografar a página antes disso seria tirar
+    // pixels (e alargar o leiaute da página da pessoa) para um resultado que já não vai existir.
+    if (chromeAdapter.captureFullPageEnabled !== false && !fatal) {
       const perfFullPage = perfBegin();
+      viewportRestoreDue = true;
       await capturePristineFullPage();
       perfMark('captura-integral', perfFullPage, { bytes: state.fullPage?.dataUrl?.length ?? 0 });
     }
@@ -1238,6 +1251,7 @@ async function runLegacyAudit({
 
     await progress('evidence', 'Preparando evidências', 72);
     const perfEvidence = perfBegin();
+    if (chromeAdapter.captureElementsEnabled !== false) viewportRestoreDue = true;
     state.occurrences = [
       ...makeOccurrences(auditId, state.coreRuleResults, state.itemResults),
       ...structuredClone(state.axe.occurrences),
@@ -1504,6 +1518,7 @@ async function runLegacyAudit({
     if (chromeAdapter.captureFullPageEnabled !== false || chromeAdapter.captureElementsEnabled !== false) {
       await restoreRenderedViewport({ cdp, step: awaitStep, signal });
     }
+    viewportRestoreDue = false;
     const perfPresentation = perfBegin();
     state.occurrences.push(...makeEditorialOccurrences(auditId, state.editorialRuleResults));
     allocateOccurrenceIds(state);
@@ -1558,6 +1573,16 @@ async function runLegacyAudit({
         appendDiagnosticOnce('PAGE_NAVIGATION_HELD', PAGE_NAVIGATION_HELD_MESSAGE, true);
       }
       const retained = navigationHold && typeof navigationHold === 'object';
+      // Falha ou cancelamento depois de uma captura: a página da pessoa não pode ficar mais larga e sem
+      // barra de rolagem. Melhor esforço e sem o sinal (que pode já ter sido cancelado): é limpeza, não
+      // observação, e cada comando já tem o prazo do próprio cliente CDP.
+      // A aba descartável é fechada logo abaixo: só a aba que fica aberta precisa de reposição.
+      if (viewportRestoreDue && cdp && closeAuditTab === false) {
+        viewportRestoreDue = false;
+        try {
+          await restoreRenderedViewport({ cdp, step: operation => operation() });
+        } catch { /* best-effort: o desanexo encerra a sessão de qualquer forma */ }
+      }
       const stopFreeze = async () => {
         if (!freeze) return;
         try { await freeze.stop(); } catch { /* best-effort: o desanexo também desfaz o Fetch */ }
@@ -1583,7 +1608,7 @@ async function runLegacyAudit({
     if (state.status === 'running') state.status = recoverableFailure ? 'partial' : fatal ? 'failed' : 'complete';
     if (['failed', 'cancelled'].includes(state.status)) settleFatalAxeObservation();
     if (state.finalUrlObserved && chromeAdapter.captureFullPageEnabled !== false && !state.fullPage &&
-      !state.diagnostics.some(entry => entry.code === 'FULL_PAGE_CAPTURE_FAILED')) {
+      !state.diagnostics.some(entry => entry.code === 'FULL_PAGE_CAPTURE_FAILED' || entry.code === 'COLLECTION_FAILED')) {
       appendDiagnosticOnce(
         'FULL_PAGE_CAPTURE_FAILED',
         'Não foi possível capturar a página completa no estado original.',
@@ -2154,11 +2179,15 @@ export async function runAttachedAuditExecution(rawArgs = {}) {
     pixelStarted = pixelStarted || didPixelRasterStartV1(pixelRasterBoundary);
     pixelTargetChanged = pixelTargetChanged || didPixelRasterTargetChangeV1(pixelRasterBoundary);
     if (pixelTargetChanged) closedFailureCode = 'TARGET_CHANGED';
-    if (pixelCollectionStarted && observed?.status !== 'privacy-paused') {
-      await privacyGate.afterPixels({ auditId, pixelStarted });
+    try {
+      if (pixelCollectionStarted && observed?.status !== 'privacy-paused') {
+        await privacyGate.afterPixels({ auditId, pixelStarted });
+      }
+    } finally {
+      // O relatório já foi decidido (ou já falhou): a página volta a navegar como quiser. Mesmo que o
+      // portão de pixels recuse o fechamento, o congelamento e o depurador não podem ficar na aba.
+      await releaseNavigationHold(navigationHold);
     }
-    // O relatório já foi decidido (ou já falhou): a página volta a navegar como quiser.
-    await releaseNavigationHold(navigationHold);
   }
   let lastCheckpoint = null;
   try {

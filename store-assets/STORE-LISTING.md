@@ -1,4 +1,4 @@
-# Conteúdo de distribuição — Audita Acessibilidade 1.1.63
+# Conteúdo de distribuição — Audita Acessibilidade 1.2.0
 
 Material local de referência; não representa publicação ou atualização de uma página de loja.
 
@@ -8,7 +8,7 @@ Audita Acessibilidade
 
 ## Resumo
 
-Audita páginas web conforme WCAG 2.2 e ABNT NBR 17225, com evidências, revisão humana e relatórios locais.
+Audita páginas web (WCAG 2.2 e ABNT NBR 17225) com relatório curto e visual, revisão humana guiada e tema escuro, tudo local.
 
 ## Descrição detalhada
 
@@ -20,6 +20,8 @@ Principais recursos:
 - auditoria de outra URL informada pelo usuário nos três modos de evidência, sem login e sem servidor externo;
 - auditoria local de 2 a 20 URLs em lote nos três modos, com progresso por página e relatório consolidado, sempre em abas temporárias inativas;
 - três modos de evidência: Evidência completa, Somente elementos e Sem imagens;
+- relatório curto e visual, com a mesma estrutura no HTML, no PDF e na aba da extensão: resumo com quatro indicadores, o que corrigir primeiro, constatações por item da norma, revisão humana, mapas e método — na página de teste do projeto, o PDF tem 11 páginas, contra 125 antes;
+- análises mais confiáveis: os 146 itens do catálogo foram conferidos um a um com o texto da norma, falsos positivos conhecidos do motor foram corrigidos e o que a máquina não consegue medir fica “sem conclusão”, nunca vira aprovação;
 - verificações automatizadas e indicação transparente dos itens que exigem julgamento humano;
 - associação de ocorrências aos itens da ABNT e aos critérios WCAG correspondentes;
 - captura da página inteira e de elementos relacionados às ocorrências, conforme o modo escolhido;
@@ -35,14 +37,17 @@ Principais recursos:
 - mapa do teclado: imagem da página inteira com uma caixa numerada em cada parada do Tab e os itens que parecem clicáveis mas o Tab não alcança marcados à parte, para qualquer pessoa conferir se falta algum menu, botão ou link;
 - mapa de leitura da página: cada caixa traz um código curto e a coluna ao lado diz o que um leitor de tela falaria naquele ponto, na ordem de leitura observada, no relatório aberto pelo painel e nos arquivos exportados;
 - Leitura por Tab dentro da revisão guiada: uma pergunta por parada da tecla Tab (o leitor de tela falaria isto neste elemento? sim, não ou não sei), com a resposta, quem respondeu e quando, e uma constatação única no item 5.13.10 citando os pontos pelo nome visível;
-- recorte de cada elemento direto da captura da página inteira, com o elemento contornado, mesmo quando ele não tinha imagem própria; e ficha de evidência com o SHA-256 do arquivo de imagem, reunida num anexo único no HTML exportado e no PDF;
+- até três elementos de exemplo por item da norma, em miniatura contornada tirada direto da captura da página inteira, e um texto para citação por item;
 - detecção de blocos cujos links só aparecem quando o mouse passa por cima, sem caminho pelo teclado;
 - registro da pessoa avaliadora, data e hora locais, nota e histórico das respostas revistas;
-- quadro de constatações com a situação de cada requisito da ABNT NBR 17225:2025 (não atendido, atendido, não aplicável ou sem conclusão) e frases prontas para citação em relatórios, com página, elemento, data e evidência;
+- quadro de constatações com a situação de cada requisito da ABNT NBR 17225:2025 (não atendido, atendido, não aplicável ou sem conclusão), um cartão por item com falha ou alerta e frases prontas para citação em relatórios;
 - relatórios locais em HTML, PDF, CSV e JSON-LD/EARL;
 - um botão de download para cada formato do relatório (PDF, HTML, CSV e JSON), além de "Baixar todos os formatos";
-- painel lateral persistente, destaque vivo do elemento e relatório completo em aba própria;
-- progresso real por etapa, com indicador da fase atual e confirmação visual das etapas concluídas;
+- painel lateral persistente com uma ação principal, resultado em quatro cartões e barra de proporção, destaque vivo do elemento e relatório completo em aba própria;
+- tema claro e escuro automático (segue o sistema) no painel, no relatório da extensão, na exportação e na leitura por Tab; o relatório exportado é sempre claro;
+- relatórios sem hashes nem detalhes técnicos; o JSON mantém o registro técnico completo e o CSV traz todas as ocorrências;
+- progresso real por etapa nomeada, com indicador da fase atual e confirmação visual das etapas concluídas;
+- auditoria rápida mesmo em páginas grandes (milhares de elementos) e sem deixar a página alargada nem a barra “está depurando” presa se a auditoria for cancelada;
 - personas de leitor de tela, acromatopsia e navegação por teclado;
 - processamento local, sem envio do conteúdo auditado para um servidor do desenvolvedor.
 
@@ -132,12 +137,12 @@ Endereço público (GitHub Pages): **https://andrebadini.github.io/audita-acessi
 
 ## Imagens para envio
 
-As três capturas atuais são PNG RGB sem alfa, de 1280×800 pixels. Elas mostram uma execução real sobre uma página demonstrativa local com dados fictícios:
+As cinco capturas atuais são PNG RGB sem alfa, de 1280×800 pixels. Elas mostram uma execução real sobre uma página demonstrativa local com dados fictícios:
 
 1. `screenshot-1-sinais.png` — página auditada com os sinais numerados e o resumo da avaliação no painel lateral.
 2. `screenshot-2-explicacao.png` — achado selecionado: o elemento destacado na página e a explicação em linguagem simples.
 3. `screenshot-3-mapa-teclado.png` — mapa do teclado na revisão guiada: caixas azuis onde o Tab para e laranja onde não chega.
-4. `screenshot-4-constatacoes.png` — quadro de constatações com o texto pronto para citação.
-5. `screenshot-5-relatorio.png` — sumário executivo do relatório completo.
+4. `screenshot-4-constatacoes.png` — constatações por item da norma, com o texto pronto para citação.
+5. `screenshot-5-relatorio.png` — resumo do relatório completo.
 
 Use também `promo-small.png`, a imagem promocional de 440×280. As capturas foram geradas pela extensão real sobre o portal fictício `store-assets/demo/vila-aurora.html` (domínio reservado `vila-aurora.example`), com `node store-assets/render-screenshots.mjs`.

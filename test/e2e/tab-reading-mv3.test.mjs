@@ -413,7 +413,8 @@ test('plain-language verdict and the guided Tab walk work with and without local
   await evaluate(reader, `(() => { window.__voices = [{ name: 'Voz local de teste', lang: 'pt-BR', localService: true, voiceURI: 'local' }]; return true; })()`);
   await extension.click(reader, '#speech-on');
   await waitForValue(reader, `document.querySelector('#speech-note')?.textContent ?? ''`, value => value.includes('Voz local de teste'));
-  assert.equal(await evaluate(reader, `getComputedStyle(document.querySelector('.speak-button')).display`), 'inline-block');
+  // 1.2.0: o botão "Ouvir" usa inline-flex (ícone e texto alinhados); o que importa é que deixe de estar oculto.
+  assert.notEqual(await evaluate(reader, `getComputedStyle(document.querySelector('.speak-button')).display`), 'none');
   await extension.click(reader, '#walk-tab');
   const spoken = await waitForValue(reader, 'window.__spoken', value => value.length >= 2, { timeoutMs: 15_000 });
   assert.match(spoken[0], /^Tab 1\. .*Primeiro na ordem positiva/u);

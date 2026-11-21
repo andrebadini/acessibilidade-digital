@@ -14,9 +14,11 @@ import { buildCompleteReportSummary } from '../../src/panel/panel-summary.js';
 import { buildReportView } from '../../src/review/report-view.js';
 import { createCdpPipeTransport, resolveRealChromeTestBinary, startFixtureServer, terminateChromeProcess } from './support/real-chrome.mjs';
 
-// A folha de impressão dá 8.5 pt à matriz; em px de CSS, 8.5 pt = 11,3333 px.
-const PRINT_MATRIX_FONT_PX = 11.3333;
-const MATRIX_RULE = '.matrix-scroll td,.matrix-scroll th{overflow-wrap:normal}';
+// A folha de impressão dá 9 pt às tabelas; em px de CSS, 9 pt = 12 px. Desde a 1.2.0 a matriz impressa é
+// o resumo por seção da norma (a completa fica recolhida no HTML e fora do PDF).
+const PRINT_MATRIX_FONT_PX = 12;
+const MATRIX_RULE = '.matrix-summary td,.matrix-summary tbody th,.matrix-failed td,.matrix-failed tbody th,.columns-list li{overflow-wrap:normal}';
+const MATRIX_ROWS = 17;
 const HEAD_RULE = 'thead th{overflow-wrap:normal}';
 
 // A largura útil NÃO é constante do teste: ela vem do `@page` da própria folha entregue. Fixá-la em
@@ -39,11 +41,11 @@ function printContentWidthPx(css) {
 // a palavra "Recomendação", como o conteúdo real de uma auditoria faz na tabela automática.
 // A largura precisa valer também para a primeira linha da tabela: em table-layout:fixed é ela que
 // define as colunas (a primeira linha da matriz é o cabeçalho).
-const SQUEEZE_MATRIX = '.matrix-scroll table{table-layout:fixed;width:678px}'
-  + '.matrix-scroll tr>*:nth-child(3){width:70px}';
-// Estreita a coluna do cabeçalho do anexo abaixo da palavra "Evidência".
-const SQUEEZE_HEADER = '[data-report-annex] table{table-layout:fixed;width:520px}'
-  + '[data-report-annex] thead th:first-child{width:40px}';
+const SQUEEZE_MATRIX = '.matrix-summary{table-layout:fixed;width:600px}'
+  + '.matrix-summary tr>*:nth-child(2){width:60px}';
+// Estreita a coluna do cabeçalho abaixo da palavra "aplicáveis".
+const SQUEEZE_HEADER = '.matrix-summary{table-layout:fixed;width:520px}'
+  + '.matrix-summary thead th:nth-child(5){width:40px}';
 
 /**
  * Mede o comportamento de impressão que a 1.1.21 corrigiu e que nenhum portão cobria: a revisão da
@@ -83,14 +85,14 @@ const MEASURE = `(() => {
     }
     return found;
   };
-  const matrix = document.querySelector('.matrix-scroll');
-  const table = matrix ? matrix.querySelector('table') : null;
+  const matrix = document.querySelector('[data-report-matrix-summary]');
+  const table = matrix;
   const firstCell = matrix ? matrix.querySelector('tbody td') : null;
   return {
     rows: matrix ? matrix.querySelectorAll('tbody tr').length : 0,
     matrixBroken: brokenWords(matrix),
     headBroken: [...document.querySelectorAll('thead')].flatMap(head => brokenWords(head)),
-    annexBroken: brokenWords(document.querySelector('[data-report-annex]')).length,
+    annexBroken: brokenWords(document.querySelector('[data-report-matrix-pending]')).length,
     documentBroken: brokenWords(document.body).length,
     tableWidth: table ? Math.round(table.getBoundingClientRect().width) : -1,
     contentWidth: document.documentElement.clientWidth,
@@ -178,7 +180,7 @@ test('printed matrix keeps item labels and words whole at the real page width', 
   const measure = async (path, { expectedMatrixFont = PRINT_MATRIX_FONT_PX } = {}) => {
     await command('Page.navigate', { url: `${server.origin}${path}` });
     await evaluate(`new Promise((resolve, reject) => { let tries = 0; const check = () => {
-      if (document.querySelectorAll('.matrix-scroll tbody tr').length === 146) resolve(true);
+      if (document.querySelectorAll('[data-report-matrix-summary] tbody tr').length === ${MATRIX_ROWS}) resolve(true);
       else if (++tries > 1200) reject(Error('MATRIX_NOT_READY')); else setTimeout(check, 25); }; check(); })`);
     // A emulação de mídia não sobrevive à navegação: reaplicar e conferir, senão a medição lê o
     // layout de tela e o "0" vira falso verde.
@@ -190,7 +192,7 @@ test('printed matrix keeps item labels and words whole at the real page width', 
       assert.ok(Math.abs(parseFloat(result.matrixFont) - expectedMatrixFont) < 0.1,
         `${path}: as regras de impressão precisam estar ativas (matriz em 8.5 pt), veio ${result.matrixFont}`);
     }
-    assert.equal(result.rows, 146, `${path}: matriz com as 146 linhas`);
+    assert.equal(result.rows, MATRIX_ROWS, `${path}: resumo da matriz com as 16 seções e o total`);
     return result;
   };
 
@@ -202,7 +204,7 @@ test('printed matrix keeps item labels and words whole at the real page width', 
 
   // A aba interativa: mesma largura de papel, mesma mídia, mesma asserção.
   const tabResult = await measure('/aba', { expectedMatrixFont: null });
-  assert.equal(tabResult.rows, 146, 'a matriz da aba precisa das 146 linhas');
+  assert.equal(tabResult.rows, MATRIX_ROWS, 'o resumo da matriz da aba precisa das 16 seções e do total');
   assert.deepEqual(tabResult.matrixBroken, [], 'a aba impressa não pode partir palavra na matriz');
   assert.deepEqual(tabResult.headBroken, [], 'a aba impressa não pode partir palavra em cabeçalho');
 
@@ -217,7 +219,7 @@ test('printed matrix keeps item labels and words whole at the real page width', 
   assert.ok(squeezedWithoutRule.matrixBroken.length > 0,
     'sob compressão e sem a regra da matriz o detector precisa encontrar palavras partidas');
 
-  // Cabeçalho do anexo: mesma lógica, com a coluna do cabeçalho comprimida.
+  // Cabeçalho da tabela: mesma lógica, com a coluna do cabeçalho comprimida.
   const headControl = await measure('/cabecalho-comprimido');
   assert.ok(headControl.headBroken.length > 0,
     'sem a regra dos cabeçalhos o detector precisa encontrar a palavra partida no cabeçalho');

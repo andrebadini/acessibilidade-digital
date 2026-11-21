@@ -527,6 +527,11 @@ async function runPublicBatchRetentionProof({ extension, loopback }) {
       defaultRetentionPreserved = retained.retentionOff && retained.present;
       expiryNotExtendedByExport = retained.expiresAt === stored.expiresAt &&
         retained.firstPersistedAt === stored.firstPersistedAt;
+      // A tela acompanha o recibo da exportação de 1,5 s em 1,5 s e escreve o desfecho no mesmo estado
+      // que o diálogo usa. A pessoa só abre o diálogo depois de ler que os arquivos foram baixados; sem
+      // esperar por isso, o desfecho chegava depois do cancelamento e cobria "Exclusão cancelada.".
+      await extension.waitForValue(report, "document.querySelector('#review-status').textContent",
+        value => /baixad/iu.test(value ?? ''), { timeoutMs: 20_000, intervalMs: 100 });
       await focus(report, '#delete-audit');
       await pressKey(report, 'Enter', 'Enter', 13);
       await extension.waitForValue(report, 'document.activeElement?.id', value => value === 'delete-audit-cancel');
@@ -641,8 +646,13 @@ async function narrowLayoutProof(page, selector) {
     const state = await evaluate(page, "(()=>{const button=document.querySelector(" + JSON.stringify(selector) +
       ");button?.focus();return {height:button?.getBoundingClientRect().height??0," +
       "overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1," +
-      "outline:button?getComputedStyle(button).outlineStyle:'none'};})()");
-    const usable = state.height >= 44 && !state.overflow && state.outline !== 'none';
+      "outline:button?getComputedStyle(button).outlineStyle:'none'," +
+      // Os outros botões do mesmo grupo de controles também precisam caber na largura, com 44 px de alvo.
+      "siblings:[...(button?.parentElement?.querySelectorAll(':scope > button')??[])].filter(item=>item!==button&&item.getClientRects().length>0)" +
+      ".map(item=>{const box=item.getBoundingClientRect();return {id:item.id||item.dataset.focusId||item.textContent.trim().slice(0,40)," +
+      "height:Math.round(box.height),fits:box.left>=-1&&box.right<=document.documentElement.clientWidth+1};})};})()");
+    const siblingsUsable = state.siblings.every(sibling => sibling.fits && sibling.height >= 44);
+    const usable = state.height >= 44 && !state.overflow && state.outline !== 'none' && siblingsUsable;
     assert.ok(usable, 'RETENTION_NARROW_LAYOUT:' + JSON.stringify({ selector, ...state }));
     return usable;
   } finally { await page.command('Emulation.clearDeviceMetricsOverride'); }

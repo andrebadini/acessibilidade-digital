@@ -187,6 +187,22 @@ test('atomically stores and re-reads a canonical failed terminal model with revi
   });
 });
 
+test('a releitura verificada da mesma revisão reaproveita o modelo já verificado (sem re-hashear)', async () => {
+  const store = createAuditStore({ indexedDB: createFakeIndexedDb() });
+  const auditId = 'terminal-verified-cache';
+  const { model, checkpoint, latest } = await terminalFixture(auditId);
+  await store.commitAuditWithCheckpointIfAbsent(
+    auditId, model, checkpoint, latest,
+    { now: '2026-08-29T12:00:00.000Z', deleteAfterCompleteExport: false },
+  );
+  const first = await store.getReportRevision(auditId);
+  const second = await store.getReportRevision(auditId);
+  assert.equal(isAuditIntegrityVerified(first.model), true);
+  assert.equal(second.model, first.model, 'mesma revisão e mesmo hash: o modelo verificado é o mesmo objeto imutável');
+  assert.equal(Object.isFrozen(second.model), true);
+  assert.deepEqual(second.checkpoint, checkpoint);
+});
+
 test('atomically creates a terminal model, checkpoint companion, revision and latest exactly once', async t => {
   for (const [backend, factory] of storeFactories()) await t.test(backend, async () => {
     const store = factory();
@@ -4106,6 +4122,18 @@ test('caches the open promise, rejects blocked opens, and reopens after versionc
     createAuditStore({ indexedDB: blocked }).getLatest(),
     error => error?.code === 'AUDIT_STORAGE_UNAVAILABLE' && !/bloquead|database|audita-mt/iu.test(error.message),
   );
+});
+
+test('conexão fechada pelo navegador é esquecida e a operação seguinte reabre o banco', async () => {
+  const fake = createFakeIndexedDb();
+  const store = createAuditStore({ indexedDB: fake });
+  await store.getLatest();
+  assert.equal(fake.openCalls, 1);
+  // Dados do site apagados ou erro de disco: o Chrome fecha a conexão e dispara `close`.
+  assert.equal(typeof fake.database.onclose, 'function', 'a conexão precisa ouvir o fechamento forçado');
+  fake.database.onclose();
+  await store.getLatest();
+  assert.equal(fake.openCalls, 2, 'sem reabrir, toda leitura seguinte falharia até reiniciar o worker');
 });
 
 function createFakeIndexedDb(options = {}) {

@@ -65,11 +65,13 @@ export function perfWrapCdp(cdp, scope = 'cdp') {
   if (!perfEnabled() || !cdp || typeof cdp.command !== 'function') return cdp;
   const totals = new Map();
   const wrapped = {
-    command(method, params) {
+    // O terceiro argumento (opções, como `timeoutMs`) passa adiante: sem ele, a medição ligada encurtava o
+    // prazo do instantâneo de leiaute e mudava o resultado justamente nas páginas grandes que se mede.
+    command(method, params, ...rest) {
       const started = clock();
       let pending;
       try {
-        pending = cdp.command(method, params);
+        pending = cdp.command(method, params, ...rest);
       } finally {
         // `Map.set` devolve o mapa, não a entrada: incrementar o retorno de `set` somava a contagem
         // num campo do próprio mapa e a tabela saía sempre com zero chamadas.

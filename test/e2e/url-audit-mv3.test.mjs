@@ -117,7 +117,7 @@ test(name, { timeout: 300_000 }, async t => {
   { timeoutMs: 5_000, intervalMs: 25 });
   assert.equal(explicitNoPixels.selected, 'no-pixels');
   assert.equal(explicitNoPixels.disabled, false);
-  assert.match(explicitNoPixels.notice, /sem capturar pixels/iu);
+  assert.match(explicitNoPixels.notice, /não captura pixels/iu);
 
   assert.equal(await extension.evaluate(panel, `(() => {
     const input=document.querySelector('#audit-url');
@@ -337,9 +337,9 @@ test(name, { timeout: 300_000 }, async t => {
   const reportState = await extension.waitForValue(report, `(() => ({
     navigation:Boolean(document.querySelector('[data-report-navigation]')),
     exportReady:Boolean(document.querySelector('button[data-report-export]')),
-    occurrences:document.querySelectorAll('[data-report-issue]').length,
-    normative:document.body?.textContent.includes('WCAG 2.2:')&&document.body?.textContent.includes('ABNT NBR 17225:'),
-    announcement:document.body?.textContent.includes('Anúncio estimado:'),
+    occurrences:document.querySelectorAll('[data-report-item-card]').length,
+    normative:document.body?.textContent.includes('WCAG ')&&document.body?.textContent.includes('ABNT '),
+    announcement:document.body?.textContent.includes('leitor de tela'),
     limitation:document.body?.textContent.includes('PIXEL_CAPTURE_OMITTED')||/sem imagens|captura raster/iu.test(document.body?.textContent??'')
   }))()`, value => value?.navigation === true && value?.exportReady === true && value?.occurrences > 0,
   { timeoutMs: 30_000, intervalMs: 50 });

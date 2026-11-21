@@ -58,7 +58,7 @@ function fixture({ sourceSessionAuthority = null, sourcePanelAuthority = null } 
     url: 'chrome-extension://ext-test/src/review/index.html?auditId=audit-1',
   };
   return {
-    authority, chromeApi, sessionArea, calls, sender,
+    authority, chromeApi, sessionArea, calls, sender, factory,
     setNow(value) { currentEpoch = value; },
     setContextTab(value) { contextTabId = value; },
     setContextDocumentUrl(value) { contextDocumentUrl = value; },
@@ -1103,4 +1103,58 @@ test('page aids act only on the proven audited tab, per tab, and are reversible'
   assert.equal((await input.authority.applyPageAid({
     sessionCapabilityId: 'X'.repeat(22), auditId: 'audit-1', sender: input.sender, aid: 'zoom-200',
   })).ok, false);
+});
+
+test('ajudas de verificação sobrevivem ao worker dormir: "voltar ao normal" ainda desfaz zoom e espaçamento', async () => {
+  const sourceSessionAuthority = {
+    async reauthorizeReportSource() {
+      return { ok: true, state: 'result', windowId: 7, live: true, binding: {
+        kind: 'attached', tabId: 17, documentId: 'target-document', urlSessionDigest: `hmac-sha256:${'A'.repeat(43)}`,
+      } };
+    },
+  };
+  const input = fixture({ sourceSessionAuthority });
+  const aids = [];
+  let zoom = 1.25;
+  input.chromeApi.tabs.setZoomSettings = async () => {};
+  input.chromeApi.tabs.setZoom = async (tabId, factor) => { aids.push(['zoom', tabId, factor]); zoom = factor; };
+  input.chromeApi.tabs.getZoom = async () => zoom;
+  input.chromeApi.scripting = {
+    async insertCSS(options) { aids.push(['insert-css', options.target.tabId]); },
+    async removeCSS(options) { aids.push(['remove-css', options.target.tabId]); },
+  };
+  const opening = input.authority.openRegisteredReport({
+    auditId: 'audit-1', windowId: 7, sourceSessionCapabilityId: 'S'.repeat(22), sourceSessionState: 'result',
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const connected = await input.authority.connect({ auditId: 'audit-1', sender: input.sender });
+  await opening;
+  const requestOn = (authority, aid) => authority.applyPageAid({
+    sessionCapabilityId: connected.sessionCapabilityId, auditId: 'audit-1', sender: input.sender, aid,
+  });
+  assert.equal((await requestOn(input.authority, 'zoom-200')).state, 'applied');
+  assert.equal((await requestOn(input.authority, 'text-spacing')).state, 'applied');
+  // O worker dormiu: uma autoridade nova, com a mesma área de sessão e o mesmo navegador.
+  const revived = createReportLaunchAuthority(input.factory);
+  assert.equal((await requestOn(revived, 'zoom-200')).state, 'applied');
+  assert.deepEqual(await requestOn(revived, 'reset'), { ok: true, aid: 'reset', state: 'reset', zoomPercent: null });
+  assert.deepEqual(aids.slice(-2), [['remove-css', 17], ['zoom', 17, 1.25]],
+    'a folha inserida antes do reinício é removida e o zoom volta ao da pessoa, não ao 200% da ajuda');
+  aids.length = 0;
+  assert.equal((await requestOn(revived, 'reset')).state, 'reset');
+  assert.deepEqual(aids, [], 'depois de desfeito, não sobra estado para desfazer de novo');
+});
+
+test('falha de armazenamento ao abrir o relatório fecha a aba em branco que acabou de ser criada', async () => {
+  const input = fixture();
+  const realSet = input.sessionArea.set;
+  input.sessionArea.set = async rows => {
+    if (Object.keys(rows).some(key => key.startsWith('audita:report-launch-tab:v1:'))) throw new Error('armazenamento indisponível');
+    return realSet(rows);
+  };
+  const opened = await input.authority.openRegisteredReport({ auditId: 'audit-1', windowId: 7 }).catch(error => error);
+  assert.notEqual(opened?.ok, true);
+  const created = input.calls.filter(call => call[0] === 'create');
+  assert.equal(created.length, 1);
+  assert.ok(input.calls.some(call => call[0] === 'remove' && call[1] === 40), 'a aba "about:blank" não pode ficar órfã');
 });

@@ -474,30 +474,30 @@ test('audits exactly two explicit URLs invisibly in one sanitized no-pixels batc
   const report = await extension.waitForReport({ auditId });
   const reportProof = await extension.waitForValue(report, `(() => {
     const text = document.documentElement?.outerHTML ?? '';
-    const checklistCounts = {};
-    for (const row of document.querySelectorAll('[data-checklist-question]')) {
-      const pageId = JSON.parse(row.dataset.checklistQuestion)[0];
-      const paragraph = [...row.querySelectorAll('p')].find(p=>p.textContent.startsWith('Registros originais: '));
-      const ids = paragraph.textContent.slice('Registros originais: '.length).split('. Dados e evidências integrais')[0].split(', ').filter(Boolean);
-      checklistCounts[pageId] = (checklistCounts[pageId] ?? 0) + ids.length;
-    }
+    // Relatório enxuto (1.2.0): as contagens por página ficam em atributos dos cartões e da linha de
+    // pendências da revisão humana; a lista completa de ocorrências é o CSV.
+    const pageSum = (attribute, pageId) => [...document.querySelectorAll('[' + attribute + ']')]
+      .flatMap(node => node.getAttribute(attribute).split(' ').filter(Boolean))
+      .map(token => token.split(':')).filter(([page]) => page === pageId).reduce((sum, [, count]) => sum + Number(count), 0);
+    const cardsOf = pageId => [...document.querySelectorAll('[data-report-item-card][data-page-occurrences]')]
+      .filter(node => node.getAttribute('data-page-occurrences').split(' ').some(token => token.startsWith(pageId + ':'))).length;
+    const checklistCounts = Object.fromEntries((document.querySelector('[data-checklist-occurrences]')?.getAttribute('data-checklist-occurrences') ?? '')
+      .split(' ').filter(Boolean).map(token => token.split(':')).map(([page, count]) => [page, Number(count)]));
     const forbidden = ${JSON.stringify([
       rawUrlA, rawUrlB, queryMarkerA, queryMarkerB, fragmentMarkerA, fragmentMarkerB, ...forbiddenPublicNames,
     ])};
     return {
       ready: Boolean(document.querySelector('[data-report-navigation]') && document.querySelector('[data-report-export]')),
       status: document.querySelector('#review-status')?.textContent ?? null,
-      page1Issues: document.querySelectorAll('[data-report-issue][data-page="page-1"]').length,
-      page2Issues: document.querySelectorAll('[data-report-issue][data-page="page-2"]').length,
-      page1Occurrences: document.querySelectorAll(
-        '[data-report-issue][data-page="page-1"] [data-report-occurrence-technical]').length,
-      page2Occurrences: document.querySelectorAll(
-        '[data-report-issue][data-page="page-2"] [data-report-occurrence-technical]').length,
-      totalOccurrences: document.querySelectorAll('[data-report-occurrence-technical]').length,
+      page1Issues: cardsOf('page-1'),
+      page2Issues: cardsOf('page-2'),
+      page1Occurrences: pageSum('data-page-occurrences', 'page-1'),
+      page2Occurrences: pageSum('data-page-occurrences', 'page-2'),
+      totalOccurrences: pageSum('data-page-occurrences', 'page-1') + pageSum('data-page-occurrences', 'page-2'),
       checklistCounts,
       forbidden: forbidden.filter(value => text.includes(value)),
       rasterDataUrls: (text.match(/data:image\\/(?:png|jpeg|webp);base64,/giu) ?? []).length,
-      evidenceImages: document.querySelectorAll('[data-evidence-preview-image], img.evidence-media').length,
+      evidenceImages: document.querySelectorAll('[data-evidence-preview-image], img.evidence-media, svg.evidence-media').length,
       limitation: text.includes('PIXEL_CAPTURE_OMITTED') || /sem imagens|nenhuma captura raster/iu.test(document.body?.innerText ?? '')
     };
   })()`, value => typeof value?.status === 'string' && value.status !== 'Carregando a auditoria.', {

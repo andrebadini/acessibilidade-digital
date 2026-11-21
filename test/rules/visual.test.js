@@ -521,3 +521,32 @@ test('complete normative composition executes safely and aggregates all 146 item
   assert.equal(items.length, 146);
   assert.deepEqual(items.map(item => item.id), NBR17225_ITEMS.map(item => item.id));
 });
+
+// 1.2.0 — texto de componente declarado inativo por ARIA.
+
+test('texto de componente com aria-disabled fica em revisão, sem ser acusado nem aprovado', async () => {
+  const low = { foreground: 'rgb(170, 170, 170)', background: 'rgb(255, 255, 255)', fontSizePx: 16, fontWeight: '400', reliable: true };
+  const value = snapshot([
+    record('btn', 'div', { role: 'button', attributes: { 'aria-disabled': 'true' }, children: ['label'] }),
+    record('label', 'span', { parentId: 'btn', text: 'Enviar', contrast: low })
+  ]);
+  const result = await evaluate('text-contrast-minimum', value);
+  assert.equal(result.outcome, 'cantTell');
+  assert.deepEqual(result.targets, []);
+  // Sem a declaração, o mesmo texto é falha.
+  const active = await evaluate('text-contrast-minimum', snapshot([
+    record('btn', 'div', { role: 'button', children: ['label'] }),
+    record('label', 'span', { parentId: 'btn', text: 'Enviar', contrast: low })
+  ]));
+  assert.equal(active.outcome, 'failed');
+});
+
+test('texto dentro de SVG não é medido pela cor CSS: fica em revisão', async () => {
+  const low = { foreground: 'rgb(255, 255, 255)', background: 'rgb(255, 255, 255)', fontSizePx: 12, fontWeight: '400', reliable: true };
+  const result = await evaluate('text-contrast-minimum', snapshot([
+    record('grafico', 'svg', { children: ['rotulo'] }),
+    record('rotulo', 'text', { parentId: 'grafico', text: '42%', contrast: low })
+  ]));
+  assert.equal(result.outcome, 'cantTell');
+  assert.deepEqual(result.targets, []);
+});

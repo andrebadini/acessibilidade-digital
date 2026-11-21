@@ -49,9 +49,9 @@ test('saved enhanced contrast displays AAA as an advisory without claiming AA or
     occurrences: issue.occurrences }).map(row => row.tone), ['advisory']);
   for (const forPrint of [false, true]) {
     const html = renderHtmlReport(model, { reportView: view, forPrint });
-    const cardHtml = html.match(/<article class="occurrence-card"[^]*?<\/article>/u)?.[0] ?? '';
+    const cardHtml = html.match(/<article class="finding-card[^]*?<\/article>/u)?.[0] ?? '';
     assert.match(cardHtml, /data-result="alerts"/u);
-    assert.doesNotMatch(cardHtml, /data-result="failed"|data-classification="failed"|Falha confirmada/u);
+    assert.doesNotMatch(cardHtml, /data-result="failed"|Não conformidade|Falha confirmada/u);
     assert.match(cardHtml, /Contorno âmbar sólido: recomendação não atendida/u);
     assert.match(cardHtml, /data-evidence-treatment="advisory"/u);
   }

@@ -12,7 +12,7 @@ import { buildTabReadingPlan, tabReadingDecisionSummary, tabReadingFindingText }
 // não atendimento, isoladamente, não demonstra descumprimento do mínimo (seção 4 da norma).
 
 export const FINDINGS_BOARD_TITLE = 'Quadro de constatações (requisitos da ABNT NBR 17225:2025)';
-export const FINDINGS_BOARD_INTRO = 'Este quadro reúne, item a item, os requisitos da ABNT NBR 17225:2025 na situação observada nesta página: não atendidos, atendidos, não aplicáveis e sem conclusão. Cada constatação indica como foi obtida (medição automática ou revisão humana), onde está o elemento e qual evidência a sustenta. As frases podem ser copiadas para relatórios, sempre conferidas por quem as usa.';
+export const FINDINGS_BOARD_INTRO = 'Este quadro reúne, item a item, os requisitos da ABNT NBR 17225:2025 na situação observada nesta página: não atendidos, atendidos, não aplicáveis e sem conclusão. Cada constatação indica como foi obtida (medição automática ou revisão humana) e onde está o elemento. As frases podem ser copiadas para relatórios, sempre conferidas por quem as usa.';
 export const FINDINGS_BOARD_LIMIT = 'Atendido significa “atendido no que foi observado nesta página, neste momento”. Itens sem conclusão não são aprovação nem reprovação. O quadro não é laudo, certificação nem decisão jurídica.';
 
 const OUTCOME_GROUP = Object.freeze({ failed: 'notMet', passed: 'met', inapplicable: 'notApplicable', cantTell: 'pending', untested: 'pending' });
@@ -50,19 +50,22 @@ function sentence(value) {
   return /[.!?…]$/u.test(text) ? text : `${text}.`;
 }
 
+/** Frase usada quando a regra não deixou uma descrição legível do que observou. */
+export const GENERIC_AUTOMATIC_FINDING = 'A verificação automática registrou falha neste requisito.';
+
 function automaticText(target) {
-  return sentence(layHint(target)) || 'A verificação automática registrou falha neste requisito.';
+  return sentence(layHint(target)) || GENERIC_AUTOMATIC_FINDING;
 }
 
 function lowerFirst(value) {
   return value ? `${value.charAt(0).toLocaleLowerCase('pt-BR')}${value.slice(1)}` : value;
 }
 
+// Referências das evidências da constatação (identificadores do registro técnico). Ficam nos dados do
+// quadro para ligar a constatação às imagens, mas não entram no texto para citação (1.2.0): o texto
+// legível não carrega IDs internos nem impressões digitais; o JSON é o registro técnico completo.
 function evidenceSummary(occurrence, evidenceById) {
-  return (occurrence.evidenceRefs ?? []).map(id => {
-    const evidence = evidenceById.get(id);
-    return evidence?.hash ? `${id} (SHA-256 ${evidence.hash.slice(0, 16)}…)` : id;
-  });
+  return (occurrence.evidenceRefs ?? []).filter(id => evidenceById.has(id));
 }
 
 /** Constrói o quadro a partir do modelo canônico já validado. */
@@ -246,15 +249,14 @@ function tabReadingEntryFinding({ item, occurrences, model, timezone, evidenceBy
 
 /** Parágrafo pronto para citação; quem usa confere e adapta. */
 export function citationParagraph({ item, finding }) {
-  const evidence = finding.evidence.length ? ` Evidência: ${finding.evidence.join('; ')}.` : '';
   const norm = `Situação em desacordo com o item ${item.id} (${item.title}, requisito) da ABNT NBR 17225:2025.`;
   if (finding.source === 'human') {
     const where = finding.element ? ` Elemento: ${finding.element}.` : '';
     return `Em ${finding.observedAtLabel}, foi auditada a página ${finding.pageUrl}. Em revisão humana registrada por ${finding.evaluator} em ${finding.decidedAtLabel}, ` +
-      `consta a seguinte constatação: “${finding.text}”${where} ${norm}${evidence}`;
+      `consta a seguinte constatação: “${finding.text}”${where} ${norm}`;
   }
   return `Em ${finding.observedAtLabel}, na página ${finding.pageUrl}, constatou-se, em relação ${finding.subject}, que ` +
-    `${lowerFirst(finding.text).replace(/\.$/u, '')} (verificação automática da ferramenta Audita Acessibilidade). ${norm}${evidence}`;
+    `${lowerFirst(finding.text).replace(/\.$/u, '')} (verificação automática da ferramenta Audita Acessibilidade). ${norm}`;
 }
 
 // Texto único para citação: um requisito não atendido pode ter sido constatado em vários elementos.
@@ -313,17 +315,6 @@ function occurrenceClause(entry, sharedContext) {
   return `${where}em relação ${joinSubjects(entry.subjects)}, ${text} (${AUTOMATIC_NOTE})`;
 }
 
-/** Evidências citadas uma única vez, sem repetir referências iguais e preservando a ordem. */
-function consolidatedEvidence(findings) {
-  const references = [];
-  for (const finding of findings) {
-    for (const reference of Array.isArray(finding.evidence) ? finding.evidence : []) {
-      if (!references.includes(reference)) references.push(reference);
-    }
-  }
-  if (!references.length) return '';
-  return `${references.length === 1 ? 'Evidência' : 'Evidências'}: ${references.join('; ')}.`;
-}
 
 /**
  * Parágrafo pronto para citação que reúne TODAS as constatações de um mesmo item da norma — usado só
@@ -343,7 +334,7 @@ export function consolidatedCitationParagraph({ item, findings }) {
   const occurrences = entries.length === 1
     ? occurrenceClause(entries[0], sharedContext)
     : entries.map((entry, index) => `(${index + 1}) ${occurrenceClause(entry, sharedContext)}`).join('; ');
-  return [head, `${occurrences}.`, consolidatedEvidence(list)].filter(Boolean).join(' ');
+  return [head, `${occurrences}.`].filter(Boolean).join(' ');
 }
 
 export function scoreboardSentence(scoreboard) {

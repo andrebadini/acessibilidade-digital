@@ -230,7 +230,12 @@ export function createExportLaunchAuthority(raw) {
     if (!authorization?.ok) return fail(authorization?.code === 'CONTEXT_DENIED' ? 'CONTEXT_DENIED' : 'REPORT_EXPORT_DENIED');
     return serialize(input.sessionArea, auditId, async () => {
       const active = await getLaunch(auditId);
-      if (active && !['terminal','revoked'].includes(active.state) && active.expiresAt > readEpoch(input.epochNow)) return fail('EXPORT_ALREADY_ACTIVE');
+      if (active && !['terminal','revoked'].includes(active.state) && active.expiresAt > readEpoch(input.epochNow)) {
+        // Uma tentativa que já falhou (a página de exportação gravou a falha e soltou a exclusividade, sem
+        // recibo) não avisa o worker e fica com a aba aberta em segundo plano. Sem isto, um novo pedido era
+        // recusado como "em andamento" por até 15 minutos.
+        if (!await attemptAbandoned(active) || !await revoke(active)) return fail('EXPORT_ALREADY_ACTIVE');
+      }
       const snapshot = await input.auditStore.getAuditSnapshot(auditId);
       if (!snapshot || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 1) return fail('EXPORT_REVISION_DENIED');
       const ownerSeed = `export:${auditId}:pending`;
@@ -274,6 +279,22 @@ export function createExportLaunchAuthority(raw) {
         return fail('EXPORT_OPEN_FAILED');
       }
     });
+  }
+
+  async function attemptAbandoned(launch) {
+    if (launch.state !== 'connected' || typeof input.auditStore.getExportLeaseState !== 'function' ||
+      typeof input.auditStore.getExportReceipt !== 'function') return false;
+    try {
+      const lease = await input.auditStore.getExportLeaseState(launch.auditId, { now: input.modelNow() });
+      // Exclusividade ainda presa (a exportação corre) ou revisão que não andou (nada foi decidido): em andamento.
+      if (!lease || lease.active !== false || !Number.isSafeInteger(lease.revision) || lease.revision <= launch.expectedRevision) return false;
+      // Com recibo desta tentativa a exportação deu certo e só falta a confirmação (`complete`), que ainda
+      // pode apagar a auditoria a pedido da pessoa: isso nunca é interrompido.
+      const receipt = exportReceiptRecord(await input.auditStore.getExportReceipt(launch.auditId), {
+        auditId: launch.auditId, attemptId: launch.attemptId, modelRevision: launch.expectedRevision,
+      });
+      return receipt === null;
+    } catch { return false; }
   }
 
   async function sourceActive(launch) {

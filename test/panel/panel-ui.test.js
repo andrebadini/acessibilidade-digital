@@ -80,12 +80,19 @@ test('result copy preserves the coverage limitation and four separate checkKey m
   assert.match(view, /Abrir relatório completo/u);
 });
 
-test('visual system matches the approved option-2 hierarchy and accessibility breakpoints', async () => {
+test('visual system uses the shared 1.2.0 tokens and keeps the accessibility breakpoints', async () => {
   const css = await panelFile('panel.css');
-  for (const token of ['#003b71', '#005a9c', '#14212b', '#eef4f8', '#738596', '#8b1e1e', '#6b4e00', '#1b6e3c']) {
-    assert.match(css, new RegExp(token, 'iu'));
+  const tokens = await readFile(new URL('../../src/ui/tokens.css', import.meta.url), 'utf8');
+  // As cores vêm dos tokens compartilhados (temas claro e escuro); o painel não fixa cores próprias.
+  assert.match(css, /^@import "\.\.\/ui\/tokens\.css";/mu);
+  assert.match(tokens, /@media\s*\(prefers-color-scheme:\s*dark\)/iu);
+  for (const token of ['--ink', '--ink-2', '--surface', '--canvas', '--action', '--line-strong', '--fail', '--warn', '--ok', '--focus']) {
+    assert.match(css, new RegExp(`var\\(${token}\\)`, 'u'), token);
   }
-  assert.match(css, /font-family:\s*system-ui/iu);
+  const hardColors = css.match(/#[0-9a-f]{3,8}\b/giu) ?? [];
+  assert.deepEqual(hardColors, [], 'cores soltas fora dos tokens');
+  assert.match(css, /font-family:\s*var\(--font\)/iu);
+  assert.match(tokens, /--font:\s*system-ui/iu);
   assert.match(css, /min-(?:block-size|height):\s*44px/iu);
   assert.match(css, /min-(?:inline-size|width):\s*44px/iu);
   assert.match(css, /@media\s*\(max-width:\s*380px\)/iu);
@@ -98,7 +105,7 @@ test('visual system matches the approved option-2 hierarchy and accessibility br
   assert.match(css, /\.batch-url-entry/iu);
   assert.match(css, /textarea/iu);
   assert.match(css, /\.capture-mode-option:has\(input:focus-visible\)/iu);
-  assert.doesNotMatch(css, /@import|https?:|url\s*\(/iu);
+  assert.doesNotMatch(css.replace('@import "../ui/tokens.css";', ''), /@import|https?:|url\s*\(/iu);
 });
 
 test('CSS contains explicit reflow coverage for the required 320 through 600 pixel panel widths and 200 percent zoom', async () => {

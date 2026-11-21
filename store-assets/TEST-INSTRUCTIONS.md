@@ -1,4 +1,4 @@
-# Instruções de teste — Audita Acessibilidade 1.1.63
+# Instruções de teste — Audita Acessibilidade 1.2.0
 
 ## Acesso
 
@@ -6,7 +6,7 @@ A extensão não exige conta, login, credencial, assinatura ou serviço externo.
 
 ## Instalação
 
-1. Na primeira instalação, descompacte `audita-acessibilidade-1.1.63.zip` em uma pasta própria. Para atualizar, exporte o que deseja guardar, substitua os arquivos na mesma pasta da instalação anterior e use **Recarregar**; não remova a extensão, pois isso pode apagar dados locais. Na instalação pela loja, esse procedimento manual não é necessário.
+1. Na primeira instalação, descompacte `audita-acessibilidade-1.2.0.zip` em uma pasta própria. Para atualizar, exporte o que deseja guardar, substitua os arquivos na mesma pasta da instalação anterior e use **Recarregar**; não remova a extensão, pois isso pode apagar dados locais. Na instalação pela loja, esse procedimento manual não é necessário.
 2. Abra `chrome://extensions` no Chrome.
 3. Ative **Modo do desenvolvedor**.
 4. Selecione **Carregar sem compactação** e escolha a pasta descompactada, que contém `manifest.json`.
@@ -16,21 +16,20 @@ A extensão não exige conta, login, credencial, assinatura ou serviço externo.
 
 1. Abra uma página HTTP ou HTTPS que possa ser auditada.
 2. Clique no ícone da extensão. Confirme que o painel lateral abre sem popup e permanece ao lado da página.
-3. Escolha **Evidência completa**, **Somente elementos** ou **Sem imagens**.
+3. Na tela inicial, escolha **Evidência completa**, **Somente elementos** ou **Sem imagens** (três cartões).
 4. Selecione **Auditar a página atual**. Confira o progresso por etapa: a etapa atual deve ficar indicada e cada etapa terminada deve receber uma confirmação verde antes do resultado.
    A extensão inspeciona a própria página, sem criar ou alternar abas, navegar, rolar, mover foco ou exibir destaques durante a coleta. Nos modos com imagens, a captura de regiões fora da área visível pode redimensionar a página por um instante; a geometria final é restaurada, mas uma página que reage ao redimensionamento pode alterar seu conteúdo. Confira que essa limitação aparece no relatório.
 5. Uma página com campo de senha, pagamento ou outro marcador sensível é auditada sem pausa e sem pedido de confirmação. Oculte dados reais antes de iniciar; também é possível cancelar a auditoria em andamento.
-6. No sumário, confira os totais de falhas, alertas, revisão humana e resultados positivos, além dos filtros por impacto, WCAG e ABNT.
-7. Abra uma ocorrência. Confira a explicação, o impacto, a correção sugerida, o nome acessível, o anúncio estimado, WCAG 2.2, ABNT NBR 17225, fundamentação legal, seletor, código e evidências.
+6. No resultado, confira os quatro cartões (falhas confirmadas, recomendações e alertas, suspeitas a confirmar e resultados positivos), a barra de proporção com legenda e a lista **Resultados por item ABNT**, com as falhas primeiro e um selo de impacto em cada item. Os filtros por impacto e nível WCAG ficam em “Mais filtros”.
+7. Abra uma ocorrência. Confira a explicação, o impacto, a correção sugerida, o nome acessível, o anúncio estimado, WCAG 2.2, ABNT NBR 17225, seletor, código e evidências.
 8. Consulte a captura e as evidências da ocorrência. No painel da página original, use **Destacar elemento** ou **Mostrar sinais na página**; somente elementos cuja correspondência possa ser confirmada recebem moldura. Em **Outra URL**, **Ver e destacar na página** depende de a página auditada continuar disponível e corresponder ao documento observado. Se não houver prova do alvo, a interface deve explicar a indisponibilidade, sem inventar a posição.
-9. Selecione **Abrir relatório completo**. Uma falha de abertura deve manter o sumário e permitir nova tentativa pelo mesmo botão.
-10. No relatório, use **Imprimir resumo / salvar PDF** e escolha **Salvar como PDF** no diálogo. O resumo é uma edição executiva
-    (totais, limitações, matriz ABNT e metodologia) e **não substitui** o relatório completo; confirme que ele identifica a mesma auditoria e revisão.
-11. Na aba do relatório, informe um nome em **Nome da pessoa avaliadora** e abra a seção **Revisão guiada**. Abra um cartão da **Parte 1 — Requisitos**: ele mostra o elemento em palavras, uma pergunta simples e **Como verificar**. Use **Mostrar na página** para destacar o elemento na aba auditada. Num cartão de ampliação, use **Ampliar para 200%** e depois **Voltar ao normal**; confira que o zoom anterior da aba volta. Responda **Sim**, **Não**, **Não consegui verificar** ou **Não existe nesta página**; ao responder **Não**, a descrição da constatação é obrigatória e vem com um rascunho editável. Use **Rever resposta** para trocar uma resposta e confirme que a anterior fica no histórico. Depois selecione **Gerar relatório atualizado**.
+9. Selecione **Abrir relatório completo**. Uma falha de abertura deve manter o resultado no painel e permitir nova tentativa pelo mesmo botão.
+10. No relatório aberto na nova aba, confira a estrutura curta, que é a mesma do HTML e do PDF exportados: cabeçalho com a página, a data, a versão e uma única frase de ressalva; **Resumo** (quatro indicadores, barra dos requisitos obrigatórios, barras por impacto, cobertura e limitações); **O que corrigir primeiro**; **Constatações por item da ABNT** (um cartão por item com falha ou alerta, até três elementos de exemplo e um texto para citação); **Revisão humana**; mapas de leitura e do teclado; **Matriz ABNT NBR 17225**; **Método e limites**. Não deve haver hashes, identificadores internos nem filtros, e a barra **Seções do relatório** leva a cada parte. Com o sistema em tema escuro, o painel e o relatório da extensão devem ficar escuros.
+11. Na aba do relatório, informe um nome em **Nome da pessoa avaliadora** e abra a seção **Revisão guiada**. Abra um cartão da **Parte 1 — Requisitos**: ele mostra o elemento em palavras, uma pergunta simples e **Como verificar**. Use **Mostrar na página** para destacar o elemento na aba auditada. Num cartão de ampliação, use **Ampliar para 200%** e depois **Voltar ao normal**; confira que o zoom anterior da aba volta. Responda **Sim**, **Não**, **Não consegui verificar** ou **Não existe nesta página**; ao responder **Não**, a descrição da constatação é obrigatória e vem com um rascunho editável. Use **Rever resposta** para trocar uma resposta e confirme que a anterior fica no histórico. A verificação guiada usa o mesmo visual do relatório e mostra o progresso das respostas. Depois selecione **Gerar relatório atualizado**.
     No cartão do item 5.1.13 (teclado), confira o **mapa do teclado** da página: caixas azuis numeradas nas paradas do Tab e caixas laranja tracejadas nos itens que parecem clicáveis mas o Tab não alcança. Escolha **Sim, falta caixa em algum item**: a descrição passa a ser obrigatória e entra no texto para citação.
-12. Abra o **Quadro de constatações**: ele resume os requisitos da ABNT NBR 17225:2025 como não atendidos, atendidos, não aplicáveis e sem conclusão, com frases para citação. Use **Copiar texto para citação** num item não atendido.
-13. Confirme os quatro downloads: HTML, PDF, CSV e JSON-LD/EARL. O quadro de constatações também aparece no HTML e no PDF.
-14. Confira que as molduras vermelha e âmbar são derivações visuais e que os PNGs originais e hashes permanecem separados.
+12. Em **Constatações por item da ABNT**, abra um cartão de item não atendido: ele traz o que foi encontrado, quem é afetado, como corrigir, até três elementos de exemplo e um texto para citação por item. Use **Copiar texto para citação**. A **Matriz ABNT NBR 17225** resume os requisitos como não atendidos, atendidos, não aplicáveis e sem conclusão; a matriz completa dos 146 itens fica recolhida.
+13. No grupo **Baixar relatório**, use **Baixar PDF**, **Baixar HTML**, **Baixar planilha (CSV)** e **Baixar dados (JSON)** (JSON-LD/EARL), cada um no seu botão, ou **Baixar todos os formatos**. A aba de exportação mostra uma linha por arquivo e, se algum não baixar, o motivo, sem impedir os demais. Confira que HTML e PDF têm a mesma estrutura do relatório da extensão, em tema claro, que o PDF não traz os blocos recolhidos e que o CSV é o `audita-occurrences-v4`, sem colunas de hash.
+14. Confira que as molduras vermelha e âmbar são derivações visuais e que os PNGs originais permanecem separados.
 15. Volte à aba web e confira o destaque pelo painel após exportar. Navegue pela barra de endereço para outra página, use **Refazer auditoria** e inicie a nova avaliação. O novo resultado deve corresponder à nova página e não apagar o anterior.
 
 ## Outra URL
@@ -60,6 +59,8 @@ A prévia de anúncio é uma estimativa explicativa baseada nas propriedades de 
 As capturas da loja (`screenshot-1-sinais.png` a `screenshot-5-relatorio.png`, em `store-assets/`, 1280×800) mostram a execução real sobre o portal fictício `store-assets/demo/vila-aurora.html`.
 
 ## Limites declarados
+
+Os mapas de leitura e do teclado são omitidos quando a captura da página passa de 8.192 px de altura; as regras de região (5.4.x) ficam quase sempre sem conclusão em páginas com marcos nativos; áudio iniciado por script não é detectado; elementos com `opacity:0` ou tamanho zero são tratados como ocultos; e, no PDF, um cartão longo pode quebrar entre páginas.
 
 O mapa numerado e a legenda de anúncios estimados são produzidos no modo de evidência completa quando a coleta permite; omissões são explícitas. A retenção tem prazo de 30 dias desde o primeiro registro persistido e a limpeza ocorre quando o Chrome puder executar a extensão. A opção de excluir após exportação começa desmarcada e exige os quatro downloads confirmados da mesma revisão. Arquivos baixados são preservados. A página aberta, outra URL, o lote nos três modos, as evidências individuais, o destaque quando há fonte viva, as personas e os quatro formatos de exportação fazem parte do percurso testável.
 

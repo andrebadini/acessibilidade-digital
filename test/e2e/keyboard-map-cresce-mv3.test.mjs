@@ -162,7 +162,8 @@ test('numa página que cresce depois da leitura, o mapa desenha caixa alinhada e
     const largura=node=>node.getBoundingClientRect().width;
     return {
       larguraDoCartao: Math.round(largura(card)),
-      trechos: [...card.querySelectorAll('figure[data-keyboard-map-segment]')]
+      // Relatório enxuto (1.2.0): cada trecho é um figure[data-map-segment] da grade do mapa.
+      trechos: [...card.querySelectorAll('figure[data-map-segment]')]
         .map(figure => ({ regra: getComputedStyle(figure).breakInside, visivel: largura(figure) > 0 })),
       imagens: [...card.querySelectorAll('img[data-map-segment-image]')].map(image => ({
         carregada: image.complete && image.naturalWidth > 0, largura: Math.round(largura(image)),
@@ -172,25 +173,29 @@ test('numa página que cresce depois da leitura, o mapa desenha caixa alinhada e
         regra: getComputedStyle(entry).breakInside, visivel: largura(entry) > 0 })),
       legenda: texto.includes('Cada caixa azul numerada é um lugar onde a tecla Tab para, na ordem dos números.'),
       lista: texto.includes('Onde o Tab para, na ordem'),
+      listaNoPapel: [...card.querySelectorAll('[data-screen-only]')].some(node => largura(node) > 0),
       contagens: /5 lugares onde o Tab para;/u.test(texto),
     };
   })()`, value => value !== null, { timeoutMs: 30_000, intervalMs: 100 });
   assert.ok(papel.larguraDoCartao > 0, 'o cartão do mapa precisa sair no papel');
   assert.equal(papel.legenda, true, 'a legenda do mapa precisa sair no papel');
-  assert.equal(papel.lista, true, 'a lista "Onde o Tab para, na ordem" precisa sair no papel');
+  // Relatório enxuto (1.2.0): a lista completa "Onde o Tab para, na ordem" fica no HTML (tela) e sai do
+  // papel; o PDF leva a imagem do mapa, a legenda, as contagens e os itens que o Tab não alcança.
+  assert.equal(papel.lista, true, 'a lista "Onde o Tab para, na ordem" precisa continuar no HTML exportado');
+  assert.equal(papel.listaNoPapel, false, 'a lista completa não sai no papel');
   assert.equal(papel.contagens, true, 'as contagens precisam sair no papel');
   assert.equal(papel.trechos.length, live.images.length, 'cada trecho da imagem precisa continuar no papel');
   for (const trecho of papel.trechos) {
     assert.equal(trecho.regra, 'avoid', 'o trecho não pode ser partido entre páginas');
     assert.equal(trecho.visivel, true, 'o trecho precisa estar visível no papel');
   }
-  assert.equal(papel.paradas.length, live.stops.length, 'a lista do papel precisa ser a mesma da tela');
+  assert.equal(papel.paradas.length, live.stops.length, 'a lista do HTML precisa ser a mesma da tela');
   for (const parada of papel.paradas) {
     assert.equal(parada.numero, parada.valor,
-      `o número do papel precisa ser o mesmo da tela: ${JSON.stringify(parada)}`);
-    assert.equal(parada.regra, 'avoid', 'a parada da lista não pode ser partida entre páginas');
-    assert.equal(parada.visivel, true, 'a parada da lista precisa estar visível no papel');
+      `o número da lista precisa ser o mesmo da tela: ${JSON.stringify(parada)}`);
+    assert.equal(parada.visivel, false, 'a parada da lista completa não sai no papel');
   }
+  assert.equal(papel.imagens.length, live.images.length, 'cada imagem do mapa precisa continuar no papel');
   for (const imagem of papel.imagens) {
     assert.equal(imagem.carregada, true, 'a imagem do mapa precisa estar carregada no papel');
     assert.equal(imagem.limite, '100%', 'a imagem precisa ser limitada à largura do cartão');
@@ -208,6 +213,15 @@ test('numa página que cresce depois da leitura, o mapa desenha caixa alinhada e
     .map(encontrado => `${encontrado[1]}x${encontrado[2]}`));
   for (const dimensao of dimensoesDoMapa) {
     assert.ok(noPdf.has(dimensao), `o trecho ${dimensao} precisa estar dentro do PDF; imagens no PDF: ${[...noPdf].join(', ')}`);
+  }
+  // O PDF que a pessoa de fato recebeu (gerado da versão de impressão do relatório enxuto) também leva
+  // cada trecho da imagem do mapa.
+  const pdfEntregue = await readFile(join(extension.downloadDirectory, downloads.find(value => value.format === 'pdf').filename));
+  assert.equal(pdfEntregue.subarray(0, 5).toString('latin1'), '%PDF-', 'o PDF entregue precisa ser PDF');
+  const noPdfEntregue = new Set([...pdfEntregue.toString('latin1').matchAll(/\/Subtype\s*\/Image[\s\S]{0,400}?\/Width\s+(\d+)[\s\S]{0,200}?\/Height\s+(\d+)/gu)]
+    .map(encontrado => `${encontrado[1]}x${encontrado[2]}`));
+  for (const dimensao of dimensoesDoMapa) {
+    assert.ok(noPdfEntregue.has(dimensao), `o trecho ${dimensao} precisa estar dentro do PDF entregue; imagens: ${[...noPdfEntregue].join(', ')}`);
   }
   t.diagnostic(`papel: cartão=${papel.larguraDoCartao}px; trechos=${papel.trechos.length}; paradas=${papel.paradas.map(parada => parada.numero).join(',')}; imagens no PDF=${[...noPdf].join(' ')}`);
 
@@ -296,7 +310,13 @@ test('numa página que cresce depois da leitura, o mapa desenha caixa alinhada e
   assert.ok(Math.abs(mapa.derivation.geometry.scaleX - mapa.derivation.geometry.scaleY) <= 0.01,
     `escalas divergentes: ${JSON.stringify(mapa.derivation.geometry)}`);
   assert.ok(mapa.segments.length > 0);
-  assert.ok(html.includes('data-keyboard-map-page="page-1"') && html.includes(mapa.hash));
+  // Relatório enxuto (1.2.0): o HTML entregue não traz hashes; o vínculo com o mapa técnico é a página e
+  // um trecho de imagem por segmento do mapa.
+  assert.ok(html.includes('data-keyboard-map-page="page-1"'));
+  const cartaoDoTeclado = html.slice(html.indexOf('data-keyboard-map-page="page-1"'));
+  assert.equal(cartaoDoTeclado.slice(0, cartaoDoTeclado.indexOf('</article>')).match(/data-map-segment-image/gu)?.length ?? 0,
+    mapa.segments.length,
+    'o HTML entregue traz uma imagem por trecho do mapa');
   for (const controle of CONTROLES) {
     assert.ok(html.includes(controle.nome), `o relatório entregue precisa nomear "${controle.nome}"`);
   }

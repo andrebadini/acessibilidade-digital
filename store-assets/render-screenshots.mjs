@@ -35,7 +35,8 @@ const server = createServer(async (req, res) => {
       res.end(await readFile(join(RAW, path.slice(5)))); return;
     }
   } catch { /* 404 */ }
-  res.writeHead(404); res.end('not found');
+  if (!res.headersSent) res.writeHead(404);
+  res.end('not found');
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
@@ -49,7 +50,15 @@ async function finish(code = 0) {
   server.close(); process.exit(code);
 }
 
+// As capturas da loja saem sempre no tema claro, qualquer que seja o tema do sistema de quem as gera
+// (desde a 1.2.0 as páginas da extensão acompanham `prefers-color-scheme`).
+const lightTargets = new WeakSet();
 async function shot(target, name, clip) {
+  if (!lightTargets.has(target)) {
+    await command(target, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    lightTargets.add(target);
+    await sleep(400);
+  }
   const result = await command(target, 'Page.captureScreenshot', { format: 'png', ...(clip ? { clip: { ...clip, scale: 1 } } : {}) });
   await writeFile(join(RAW, name), Buffer.from(result.data, 'base64'));
   log('raw', name);
@@ -160,9 +169,9 @@ try {
     await finish(0);
   }
   await at('report-summary.png', `document.getElementById('report-section-1')`, -46);
-  // Quadro de constatações a partir dos requisitos não atendidos: o item 5.1.13 aparece inteiro, com os
-  // quatro elementos e o texto único para citação com o seu botão de copiar.
-  await at('report-board.png', `document.querySelector('[data-findings-group="not-met"]')`, -38);
+  // Constatações por item da ABNT (1.2.0): o primeiro cartão aparece inteiro, com os elementos de exemplo
+  // e o texto único para citação com o seu botão de copiar.
+  await at('report-board.png', `document.getElementById('report-section-3')`, -38);
   // Mapa do teclado na revisão guiada: abre o cartão do 5.1.13 e rola a imagem até os cartões de serviço.
   await evaluate(report, `(() => { const card = [...document.querySelectorAll('details.lay-card')].find(c => /5\\.1\\.13/u.test(c.textContent));
     if (card) card.open = true; return Boolean(card); })()`);

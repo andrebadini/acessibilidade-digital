@@ -10,10 +10,9 @@ import { SAMPLE_AUDIT } from '../../fixtures/audits/sample-audit.js';
 import { buildReportView, evidenceDownloadTarget, renderReportView } from '../../src/review/report-view.js';
 import { pngDataUrl } from '../support/png-fixture.js';
 
-// A ficha de evidência é o lugar onde quem lê o relatório aberto no painel confere a imagem de que a
-// constatação fala: ID, os dois SHA-256 inteiros, data/hora e o arquivo original para baixar. Estes testes
-// fixam o que o produto pediu — nenhum hash cortado, nenhuma instrução para procurar a captura em outro
-// lugar, e bytes salvos idênticos aos guardados (é isso que torna o hash conferível por terceiro).
+// A ficha de evidência (galeria da tela do relatório, 1.2.0) mostra a imagem com contorno, o elemento,
+// o seletor curto, a data/hora e o botão de baixar o PNG original, com os bytes idênticos aos guardados.
+// Impressões digitais e IDs ficam fora do texto legível; o JSON continua sendo o registro técnico.
 
 const ELEMENT_FRAME_METADATA = Object.freeze({
   width: 128,
@@ -57,6 +56,11 @@ function withElementFrame(draft) {
   element.metadata = structuredClone(ELEMENT_FRAME_METADATA);
   element.binarySha256 = ELEMENT_PNG_SHA256;
   return draft;
+}
+
+// O seletor mínimo deste arquivo lê ponto como classe; o cartão é achado pelo valor do atributo.
+function itemCard(root, itemId) {
+  return root.querySelectorAll('[data-report-item-card]').find(node => node.getAttribute('data-report-item-card') === itemId) ?? null;
 }
 
 async function panel(model, summary) {
@@ -136,57 +140,34 @@ function matchesCompound(node, compound) {
   return true;
 }
 
-test('cada ID de evidência citado vira link para a ficha, sem mudar o texto da citação', async () => {
+test('o texto para citação não traz IDs de evidência nem links para fichas', async () => {
   const { model, summary } = await fixture({ mutateDraft: withElementFrame });
   const root = await panel(model, summary);
-  const board = root.querySelector('[data-findings-board]');
-  const citations = board.querySelectorAll('.findings-citation');
+  const citations = root.querySelectorAll('[data-findings-citation]');
   assert.ok(citations.length > 0);
   for (const citation of citations) {
-    const links = citation.querySelectorAll('a[data-report-consult-evidence]');
-    for (const link of links) {
-      const anchor = link.getAttribute('href');
-      assert.match(anchor, /^#report-evidence-\d+$/u);
-      // O alvo existe: o link leva à ficha, não a um lugar nenhum.
-      assert.ok(root.querySelector(`[id="${anchor.slice(1)}"]`));
-      // O texto do link é o próprio ID, como ele já aparecia na frase; o nome acessível diz o que o ID
-      // sozinho não diz ("ver a ficha da evidência"), porque um ID solto não é uma descrição de destino.
-      assert.match(link.textContent, /^ev-[a-z0-9-]+$/u);
-      assert.equal(link.getAttribute('aria-label'), `Ver a ficha da evidência ${link.textContent}`);
-      assert.equal(citation.textContent.includes(link.textContent), true);
-    }
+    assert.equal(citation.querySelectorAll('a').length, 0);
+    assert.doesNotMatch(citation.textContent, /ev-[a-z0-9-]+|SHA-256|Evidência/u);
   }
-  const withLinks = citations.filter(citation => citation.querySelectorAll('a[data-report-consult-evidence]').length > 0);
-  assert.ok(withLinks.length > 0, 'ao menos uma citação aponta para a ficha da evidência citada');
-  // Linkificar não reescreve o parágrafo: o texto visível continua sendo a citação pronta, com os mesmos
-  // IDs no mesmo lugar do texto (só viraram âncoras).
-  const cited = withLinks[0];
-  const citedIds = cited.querySelectorAll('a[data-report-consult-evidence]').map(link => link.textContent);
-  assert.ok(citedIds.length > 0);
-  for (const id of citedIds) assert.match(cited.textContent, new RegExp(`Evidência[^.]*${id}`, 'u'));
 });
 
-test('a ficha mostra os dois SHA-256 inteiros, a data/hora e o botão de download do PNG', async () => {
+test('a ficha mostra a imagem com contorno, o elemento, o seletor curto, a data/hora e o botão de download do PNG, sem SHA-256', async () => {
   const { model, summary } = await fixture({ mutateDraft: withElementFrame });
   const root = await panel(model, summary);
   const element = model.evidence.find(evidence => evidence.kind === 'element');
   const fiche = root.querySelector(`[data-report-evidence="${element.evidenceId}"]`);
   assert.ok(fiche);
   assert.equal(fiche.getAttribute('data-evidence-fiche'), '');
+  assert.ok(fiche.querySelector('svg[data-evidence-treatment="target"]'), 'a imagem vem com o contorno do elemento');
+  assert.deepEqual(fiche.querySelectorAll('dt').map(node => node.textContent), ['Elemento', 'Seletor', 'Data e hora da captura']);
   const text = fiche.textContent;
-  assert.match(text, /Impressão digital \(SHA-256\) do registro/u);
-  assert.match(text, /SHA-256 do arquivo de imagem \(PNG\)/u);
-  // Os dois códigos aparecem inteiros (64 caracteres), nunca abreviados.
-  assert.equal(text.includes(element.hash), true);
-  assert.equal(text.includes(element.binarySha256), true);
-  assert.doesNotMatch(text, /SHA-256 [a-f0-9]{16}…/u);
-  assert.match(text, /Data e hora da captura/u);
+  assert.equal(text.includes(element.hash), false);
+  assert.equal(text.includes(element.binarySha256), false);
+  assert.doesNotMatch(text, /SHA-256|hash|impressão digital|confira|ev-control/iu);
   const download = fiche.querySelector('button[data-evidence-download]');
   assert.equal(download.textContent, 'Baixar imagem (PNG)');
   assert.equal(download.getAttribute('data-evidence-download'), element.evidenceId);
-  const help = root.querySelector('[data-report-annex] .evidence-fiche-help');
-  assert.match(help.textContent, /impressão digital do arquivo/u);
-  assert.match(help.textContent, /calcule o SHA-256/u);
+  assert.equal(root.querySelector('.evidence-fiche-help'), null, 'nenhum texto manda conferir hash');
 });
 
 test('o botão de download entrega os bytes exatos do PNG guardado, com o SHA-256 anunciado', async () => {
@@ -200,54 +181,44 @@ test('o botão de download entrega os bytes exatos do PNG guardado, com o SHA-25
     'base64 não canônico não vira arquivo: o hash não poderia ser conferido');
 });
 
-test('auditoria anterior à 1.1.62 diz que o hash do arquivo não foi registrado, sem inventar valor', async () => {
+test('auditoria anterior à 1.1.62 abre a ficha do mesmo jeito, sem falar de hash', async () => {
   const { model, summary } = await fixture({ mutateDraft: withElementFrame });
   const legacy = structuredClone(model);
   delete legacy.evidence.find(evidence => evidence.kind === 'element').binarySha256;
   const root = await panel(legacy, summary);
   const fiche = root.querySelector('[data-report-evidence="ev-control"]');
-  assert.match(fiche.textContent, /SHA-256 do arquivo de imagem \(PNG\)/u);
-  assert.match(fiche.textContent, /não registrado/u);
-  assert.match(fiche.textContent, /versão anterior da extensão/u);
-  assert.equal(fiche.textContent.includes(ELEMENT_PNG_SHA256), false, 'nenhum hash é inventado para o campo ausente');
-  assert.equal(fiche.textContent.includes(legacy.evidence.find(evidence => evidence.kind === 'element').hash), true);
+  assert.doesNotMatch(fiche.textContent, /SHA-256|hash|não registrado/iu);
+  assert.equal(fiche.textContent.includes(ELEMENT_PNG_SHA256), false);
+  assert.ok(fiche.querySelector('button[data-evidence-download]'));
 });
 
-test('a constatação mostra a miniatura do elemento com contorno e o caminho até a ficha', async () => {
+test('a constatação mostra a miniatura do elemento com contorno, a partir do registro único de imagens', async () => {
   const { model, summary } = await fixture({ mutateDraft: withElementFrame });
   const root = await panel(model, summary);
-  const board = root.querySelector('[data-findings-board]');
-  const row = board.querySelector('[data-findings-occurrence="occ-focus-failed"]') ??
-    board.querySelectorAll('[data-findings-occurrence]').find(candidate =>
-      candidate.querySelector('svg[data-evidence-treatment="failed"]'));
-  assert.ok(row);
-  const svg = row.querySelector('svg[data-evidence-treatment="failed"]');
+  const card = itemCard(root, '5.1.1');
+  const svg = card.querySelector('svg[data-evidence-treatment="failed"]');
   assert.ok(svg, 'a miniatura reusa o mesmo contorno do relatório entregue');
-  assert.equal(svg.querySelector('image').getAttribute('href'), model.evidence.find(evidence => evidence.kind === 'element').dataUrl);
+  const id = svg.querySelector('use').getAttribute('href').slice(1);
+  const image = allNodes(root).find(node => node.tagName === 'IMAGE' && node.getAttribute('id') === id);
+  assert.equal(image.getAttribute('href'), model.evidence.find(evidence => evidence.kind === 'element').dataUrl);
   assert.ok(svg.querySelector('rect[data-evidence-highlight="failed"]'));
-  assert.match(row.querySelector('figcaption').textContent, /Contorno vermelho: elemento com falha\./u);
-  // Cada evidência citada na constatação tem o seu caminho até a ficha (o que o quadro oferece além dos
-  // IDs linkados dentro do próprio texto para citação).
-  const links = row.querySelectorAll('a[data-report-consult-evidence]');
-  assert.deepEqual(links.map(link => link.textContent).slice(0, 2),
-    ['Ver a ficha da evidência ev-full', 'Ver a ficha da evidência ev-control']);
-  for (const link of links) assert.match(link.getAttribute('href'), /^#report-evidence-\d+$/u);
+  assert.match(svg.getAttribute('aria-label'), /Contorno vermelho: elemento com falha\./u);
+  assert.equal(card.querySelectorAll('a[data-report-consult-evidence]').length, 0);
 });
 
-test('sem pixels do elemento, a constatação diz o que existe em vez de mandar procurar a captura', async () => {
-  const { model, summary } = await fixture({ mutateDraft: withElementFrame });
-  const view = structuredClone(buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash }));
-  const entry = view.findingsBoard.groups.notMet[0];
-  const finding = entry.findings[0];
-  finding.elementEvidenceId = null;
-  const root = renderReportView({ view, document: new FakeDocument(), onExport() {} });
-  const row = root.querySelector(`[data-findings-occurrence="${finding.occurrenceId}"]`);
-  assert.equal(row.querySelector('svg[data-evidence-treatment="failed"]'), null);
-  assert.equal(row.querySelector('[data-findings-evidence]'), null);
-  assert.equal(row.querySelector('.findings-evidence-missing').textContent,
-    'A imagem deste elemento não está nesta auditoria.');
-  // O caminho para a ficha continua ali: é lá que a pessoa vê o que foi registrado no lugar da imagem.
-  assert.ok(row.querySelector('a[data-report-consult-evidence]'));
+test('sem pixels do elemento, o exemplo diz que não há imagem em vez de mandar procurar a captura', async () => {
+  const { model, summary } = await fixture({ mutateDraft(draft) {
+    const element = draft.evidence.find(evidence => evidence.kind === 'element');
+    delete element.dataUrl;
+    delete element.metadata;
+    delete element.binarySha256;
+    return draft;
+  } });
+  const root = await panel(model, summary);
+  const example = itemCard(root, '5.1.1').querySelector('[data-report-example]');
+  assert.equal(example.querySelector('svg'), null);
+  assert.equal(example.querySelector('.example__noimage').textContent, 'Sem imagem deste elemento.');
+  assert.match(example.textContent, /#continuar/u);
 });
 
 // --- o recorte da captura integral nas telas do relatório vivo (1.1.62) -----------------------------
@@ -290,26 +261,19 @@ const dataUrlImages = root => allNodes(root)
 test('a constatação mostra o recorte da captura integral quando o elemento não tem miniatura', async () => {
   const { model, summary } = await fixture({ mutateDraft: withoutOwnThumbnail });
   const root = await panel(model, summary);
-  const figure = root.querySelector('[data-findings-board]').querySelector('[data-findings-evidence]');
-  assert.ok(figure, 'a constatação não pode ficar sem imagem só porque a miniatura própria não existe');
-  const svg = figure.querySelector('svg[data-evidence-crop-source="ev-full"]');
-  assert.ok(svg, 'a imagem mostrada é o recorte da captura integral, e a tela diz de qual captura ele saiu');
+  const card = itemCard(root, '5.1.1');
+  const svg = card.querySelector('svg[data-evidence-crop-source="ev-full"]');
+  assert.ok(svg, 'a imagem mostrada é o recorte da captura integral');
   assert.ok(svg.querySelector('use'), 'os pixels vêm do registro compartilhado, referenciado por <use>');
   assert.equal(svg.querySelector('image'), null, 'nenhum PNG é copiado para dentro da figura do recorte');
-  assert.match(figure.querySelector('figcaption').textContent,
-    /Recorte tirado da captura da página inteira desta auditoria/u);
   assert.equal(dataUrlImages(root).length, 1, 'a captura integral entra uma vez no documento inteiro');
 });
 
-test('a prévia da ocorrência mostra o recorte em vez de dizer que não há captura', async () => {
+test('a ficha da galeria também usa o recorte, sem repetir o PNG da página inteira', async () => {
   const { model, summary } = await fixture({ mutateDraft: withoutOwnThumbnail });
   const root = await panel(model, summary);
-  const previews = root.querySelectorAll('section[data-report-evidence-preview]');
-  const withCrop = previews.filter(preview => preview.querySelector('svg[data-evidence-crop-source="ev-full"]'));
-  assert.ok(withCrop.length > 0, 'a verificação que cita o elemento continua com a captura dele à vista');
-  for (const preview of previews) {
-    const element = preview.querySelector('figure[data-evidence-kind="element"]');
-    if (element) assert.ok(element.querySelector('use'), 'toda figura de elemento desta auditoria usa o recorte');
-  }
+  const fiche = root.querySelector('[data-report-evidence="ev-control"]');
+  const svg = fiche.querySelector('svg[data-evidence-crop-source="ev-full"]');
+  assert.ok(svg && svg.querySelector('use'));
   assert.equal(dataUrlImages(root).length, 1, 'o mesmo PNG não é repetido por figura');
 });

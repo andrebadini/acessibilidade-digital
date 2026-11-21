@@ -1482,6 +1482,7 @@ async function captureReport({ launch, panel, page, directory, attempt, shot }) 
   if (!ready.ok) return report;
   // As imagens de evidência são data-URLs; esperar a decodificação evita capturar um quadro vazio.
   await sleep(1_200);
+  if (process.env.AUDITA_QA_DUMP_VIEW === '1') await dumpReportViewInput(target, directory, attempt);
 
   // O grupo "Baixar relatório" precisa caber e continuar legível: quatro botões com descrição
   // curta, sem depender de uma única ação que baixe tudo. A captura recortada mostra o grupo e,
@@ -1511,28 +1512,63 @@ async function captureReport({ launch, panel, page, directory, attempt, shot }) 
   await shot('06-relatorio-1.png', () => captureViewport(target, directory, '06-relatorio-1.png'));
 
   const visible = await attempt('contar-evidencias-visiveis', () => evaluate(target,
-    `document.querySelectorAll('figure[data-evidence-kind]').length
-      ? [...document.querySelectorAll('figure[data-evidence-kind]')].filter(node => node.${CHECK_VISIBLE}).length
+    `document.querySelectorAll('[data-report-example] figure').length
+      ? [...document.querySelectorAll('[data-report-example] figure')].filter(node => node.${CHECK_VISIBLE}).length
       : 0`));
   report.evidenceVisibleBefore = visible.value ?? 0;
 
-  const previewCount = await attempt('contar-evidencias', () => countOf(target, '[data-report-evidence-preview]'));
+  // Relatório enxuto (1.2.0): o resumo, e um cartão por item da norma com até três exemplos.
+  // O tema claro é fixado na captura do resumo: o Chrome da conferência segue a aparência do sistema.
+  const summaryShot = await attempt('captura:06-relatorio-resumo.png', async () => {
+    await command(target, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
+    try {
+      await sleep(300);
+      return await captureElementClip(target, directory, '06-relatorio-resumo.png', '[data-report-section="1"]', 0, { maxHeight: 1_600 });
+    } finally {
+      await command(target, 'Emulation.setEmulatedMedia', { media: '', features: [{ name: 'prefers-color-scheme', value: '' }] });
+    }
+  });
+  if (summaryShot.ok && summaryShot.value) report.screenshots.push(summaryShot.value.name);
+  const lean = await attempt('relatorio-enxuto', () => evaluate(target, `(() => {
+    const root = document.querySelector('#report-root');
+    const text = root?.innerText ?? '';
+    return {
+      sections: [...document.querySelectorAll('[data-report-section] > h2')].map(node => node.textContent),
+      words: text.split(/\\s+/u).filter(Boolean).length,
+      hashMentions: (text.match(/hash|sha/giu) ?? []).length,
+      cards: document.querySelectorAll('[data-report-item-card]').length,
+      priorities: document.querySelectorAll('[data-report-priority]').length,
+    };
+  })()`));
+  report.lean = lean.value ?? null;
+  const previewCount = await attempt('contar-evidencias', () => countOf(target, 'article[data-report-item-card]'));
   for (let index = 0; index < Math.min(previewCount.value ?? 0, ROLLING_SHOTS); index += 1) {
     const name = `06-relatorio-${index + 2}.png`;
     const saved = await attempt(`captura:${name}`, () => captureElementClip(target, directory, name,
-      '[data-report-evidence-preview]', index));
+      'article[data-report-item-card]', index, { maxHeight: 1_400 }));
     if (saved.ok && saved.value) report.screenshots.push(saved.value.name);
   }
 
-  const figures = await attempt('contar-figuras', () =>
-    countOf(target, '[data-report-evidence-preview] figure[data-evidence-kind]'));
+  const figures = await attempt('contar-figuras', () => countOf(target, '[data-report-example] figure'));
   report.evidenceFigures = figures.value ?? 0;
   for (let index = 0; index < Math.min(report.evidenceFigures, 6); index += 1) {
     const name = `07-evidencia-${index + 1}.png`;
     const saved = await attempt(`captura:${name}`, () => captureElementClip(target, directory, name,
-      '[data-report-evidence-preview] figure[data-evidence-kind]', index, { maxHeight: 900 }));
+      '[data-report-example] figure', index, { maxHeight: 900 }));
     if (saved.ok && saved.value) { report.screenshots.push(saved.value.name); report.evidenceCaptured += 1; }
   }
+  // O tema escuro da tela do relatório (a página segue a preferência do sistema; o arquivo entregue fica claro).
+  const dark = await attempt('captura:06-relatorio-escuro.png', async () => {
+    await command(target, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    try {
+      await scrollTo(target, 0);
+      await sleep(400);
+      return await captureElementClip(target, directory, '06-relatorio-escuro.png', '[data-report-section="1"]', 0, { maxHeight: 1_600 });
+    } finally {
+      await command(target, 'Emulation.setEmulatedMedia', { media: '', features: [{ name: 'prefers-color-scheme', value: '' }] });
+    }
+  });
+  if (dark.ok && dark.value) report.screenshots.push(dark.value.name);
 
   // (g) mapa anotado (mapa de anúncios) ---------------------------------------------------------
   // O cartão do mapa do teclado usa as mesmas classes de cartão e de estado: sem excluí-lo aqui,
@@ -1542,7 +1578,7 @@ async function captureReport({ launch, panel, page, directory, attempt, shot }) 
     const cards = [...document.querySelectorAll('${mapCard}')];
     return { present: cards.length > 0,
       statuses: cards.map(card => card.dataset.mapStatus),
-      segments: document.querySelectorAll('figure.announcement-map-segment').length };
+      segments: document.querySelectorAll('figure[data-map-segment]').length };
   })()`));
   report.map = map.value ?? null;
   if (map.value?.present && (map.value.statuses ?? []).some(status => status !== 'absent')) {
@@ -1640,9 +1676,8 @@ async function captureReport({ launch, panel, page, directory, attempt, shot }) 
     }
   }
 
-  // (j) ficha da evidência: imagem com contorno, ID, os dois SHA-256 inteiros e o download do PNG ---
-  // Sem esta captura, a conferência do hash anunciado e da imagem que ele identifica dependeria de
-  // abrir o HTML exportado à mão.
+  // (j) ficha da evidência na galeria da tela: imagem com contorno, elemento, seletor curto, data/hora e
+  // o download do PNG — e nenhum SHA-256 (1.2.0).
   const fiche = await attempt('ficha-de-evidencia', () => evaluate(target, `(() => {
     const annex = document.querySelector('details[data-report-annex]');
     if (annex) annex.open = true;
@@ -1654,8 +1689,8 @@ async function captureReport({ launch, panel, page, directory, attempt, shot }) 
     card.scrollIntoView({ block: 'start' });
     return { present: true, index: chosen, cards: cards.length,
       id: card.getAttribute('data-report-evidence'),
-      hashes: [...card.querySelectorAll('code')].map(node => node.textContent)
-        .filter(value => /^[a-f0-9]{64}$/u.test(value)).length,
+      hashes: (card.innerText.match(/[a-f0-9]{64}|SHA-256|hash/giu) ?? []).length,
+      facts: [...card.querySelectorAll('dt')].map(node => node.textContent),
       download: Boolean(card.querySelector('button[data-evidence-download]')),
       outlined: Boolean(card.querySelector('svg rect[data-evidence-highlight]')) };
   })()`));
@@ -1673,6 +1708,10 @@ async function captureReport({ launch, panel, page, directory, attempt, shot }) 
   // aqui — é ela que pinta a linha, move o foco para o próximo ponto pendente e faz nascer a constatação
   // única no arquivo entregue, que o passo (j) recorta depois.
   report.tabReading = await captureTabReading({ target, directory, attempt });
+
+  // (m) verificação guiada inteira nos dois temas e nas duas larguras (1280 e 380 px) ----------------
+  report.guidedThemes = await captureGuidedThemes({ target, directory, attempt });
+  report.screenshots.push(...report.guidedThemes.screenshots);
 
   // (k) os quatro arquivos entregues: o que a pessoa leva e assina -------------------------------
   // O pedido do produto é sobre o ARQUIVO, não sobre a tela: cada evidência citada aparece UMA vez no
@@ -1717,82 +1756,38 @@ async function captureReport({ launch, panel, page, directory, attempt, shot }) 
     if (copied.ok && copied.value) report.screenshots.push(copied.value);
   }
 
-  // (l) o anexo impresso: o HTML entregue, só com o anexo visível, passa pelo mesmo `Page.printToPDF`
-  // que a extensão usa. Assim o anexo cai na primeira página e dá para OLHAR o PDF renderizado —
-  // a conferência que o pedido exige ("as imagens aparecem no PDF") deixa de ser uma dedução.
+  // (l) o HTML entregue aberto como a pessoa o recebe: texto visível sem expandir nada, menções a hash
+  // e a primeira tela. É a medida do pedido da 1.2.0 (relatório curto, sem impressões digitais).
   if (exported.value?.html) {
-    const annex = await attempt('anexo-impresso', async () => {
-      const htmlPath = join(launch.downloadDirectory, exported.value.html);
-      const html = await readFile(htmlPath, 'utf8');
+    const delivered = await attempt('relatorio-entregue', async () => {
+      const html = await readFile(join(launch.downloadDirectory, exported.value.html), 'utf8');
       const server = createServer((_request, response) => {
         response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         response.end(html);
       });
       await new Promise(resolvePromise => server.listen(0, '127.0.0.1', resolvePromise));
       const origin = `http://127.0.0.1:${server.address().port}/relatorio.html`;
-      const annexPage = await createRealPage(launch, { url: origin, active: false, operationId: 'w162-anexo' });
+      const deliveredPage = await createRealPage(launch, { url: origin, active: false, operationId: 'w120-entregue' });
       try {
-        await command(annexPage.page, 'Emulation.setEmulatedMedia', { media: 'print' });
-        const structure = await evaluate(annexPage.page, `(() => {
-          const section = document.querySelector('section#anexos') ?? document.querySelector('[data-report-annex]') ??
-            [...document.querySelectorAll('h2')].find(node => /Anexo de evidências/u.test(node.textContent))?.closest('section');
-          if (!section) return { present: false, sections: document.querySelectorAll('section').length };
-          // O relatório inteiro vive dentro de UM elemento (a raiz da visão), então esconder os filhos do
-          // body não esconde nada. O que esconde é percorrer a cadeia até a raiz e apagar os IRMÃOS fora
-          // dela: sobra a seção do anexo e os ancestrais que a contêm.
-          const chain = new Set();
-          for (let node = section; node; node = node.parentElement) chain.add(node);
-          for (const node of chain) {
-            for (const sibling of [...(node.parentElement?.children ?? [])]) {
-              if (!chain.has(sibling) && sibling.style) sibling.style.display = 'none';
-            }
-          }
-          if (section.tagName === 'DETAILS') section.open = true;
-          for (const extra of section.querySelectorAll('details[data-report-annex], details[data-print-observation-scope]')) {
-            extra.style.display = 'none';
-          }
-          const cards = [...section.querySelectorAll('[data-report-evidence]')];
-          // A ficha mostra o PNG por um svg.evidence-media com use apontando para o defs (a imagem entra
-          // UMA vez no arquivo) OU aponta para a captura já apresentada. Contar "svg image" devolvia zero
-          // justamente porque o image fica no defs, fora da lista do anexo.
-          const media = [...section.querySelectorAll('.evidence-media')];
-          // Teto de imagens no PDF do anexo: o quadro do CDP aguenta 16 MB e um anexo de página real passa
-          // disso, derrubando a conexão inteira (CDP_FRAME_TOO_LARGE é fatal no transporte). As primeiras
-          // figuras bastam para responder à pergunta do pedido — "as imagens entram no PDF?" — e o resto da
-          // seção continua impresso, com ID e os dois hashes. A seção inteira segue no HTML entregue.
-          const MAX_PRINTED = 6;
-          for (const [index, node] of media.entries()) if (index >= MAX_PRINTED) node.style.display = 'none';
-          section.scrollIntoView({ block: 'start' });
-          const outlined = [...section.querySelectorAll('svg[data-evidence-treatment], svg.evidence-media--marked')];
-          return { present: true, title: section.querySelector('h2, h3')?.textContent ?? null,
-            cards: cards.length, images: media.length, printedImages: Math.min(media.length, MAX_PRINTED),
-            outlined: outlined.length,
-            ids: cards.map(card => card.getAttribute('data-report-evidence')),
-            recordHashes: section.textContent.includes('Impressão digital (SHA-256) do registro'),
-            fileHashes: section.textContent.includes('SHA-256 do arquivo de imagem (PNG)'),
-            pointers: [...section.querySelectorAll('a[href^="#report-preview-"]')].length };
-        })()`, { awaitPromise: false }).catch(() => ({ present: false }));
-        await sleep(400);
-        const savedAnnex = await attempt('captura:12-anexo-impresso.png',
-          () => captureViewport(annexPage.page, directory, '12-anexo-impresso.png'));
-        if (savedAnnex.ok && savedAnnex.value) report.screenshots.push(savedAnnex.value.name);
-        const printed = await attempt('pdf-do-anexo', async () => {
-          const result = await command(annexPage.page, 'Page.printToPDF', {
-            printBackground: true, preferCSSPageSize: true, generateTaggedPDF: true, generateDocumentOutline: true,
-          });
-          if (typeof result?.data !== 'string') throw new Error('PDF_SEM_DADOS');
-          const bytes = Buffer.from(result.data, 'base64');
-          await writeShot(directory, '13-anexo-impresso.pdf', bytes);
-          return { byteLength: bytes.length, ...countPdfImages(bytes) };
-        });
-        if (printed.ok && printed.value) report.screenshots.push('13-anexo-impresso.pdf');
-        return { ...structure, pdf: printed.value ?? null };
+        await waitForValue(deliveredPage.page, `document.querySelectorAll('[data-report-section]').length`,
+          value => value === 7, { timeoutMs: 30_000, intervalMs: 100 });
+        const measured = await evaluate(deliveredPage.page, `(() => {
+          const text = document.body.innerText;
+          return { words: text.split(/\\s+/u).filter(Boolean).length,
+            hashMentions: (text.match(/hash|sha/giu) ?? []).length,
+            sections: [...document.querySelectorAll('h2')].map(node => node.textContent),
+            details: document.querySelectorAll('details').length };
+        })()`);
+        const saved = await attempt('captura:12-relatorio-entregue.png',
+          () => captureViewport(deliveredPage.page, directory, '12-relatorio-entregue.png'));
+        if (saved.ok && saved.value) report.screenshots.push(saved.value.name);
+        return measured;
       } finally {
-        await attempt('fechar-aba-do-anexo', () => removeRealTab(launch, annexPage, { operationId: 'w162-anexo-close' }));
+        await attempt('fechar-aba-entregue', () => removeRealTab(launch, deliveredPage, { operationId: 'w120-entregue-close' }));
         await new Promise(resolvePromise => server.close(resolvePromise));
       }
     });
-    report.printedAnnex = annex.value ?? null;
+    report.delivered = delivered.value ?? null;
   }
   // (i) mapa de leitura da página de conferência por Tab ----------------------------------------
   report.reading = await captureReadingMap({ launch, page, panel, directory, attempt });
@@ -1827,6 +1822,35 @@ function countPdfImages(bytes) {
     }
   }
   return { streams, images };
+}
+
+/**
+ * Só com `AUDITA_QA_DUMP_VIEW=1`: grava `report-view-input.json` (modelo guardado, resumo completo,
+ * revisão e hash) — exatamente a entrada de `buildReportView` que a exportação usa. Permite redesenhar
+ * e medir o relatório fora do navegador, sem refazer a auditoria. O texto sai em fatias porque o quadro
+ * do CDP não aguenta um modelo com centenas de capturas de uma vez.
+ */
+async function dumpReportViewInput(target, directory, attempt) {
+  await attempt('gravar-entrada-da-visao', async () => {
+    const auditId = await evaluate(target, `new URLSearchParams(location.search).get('auditId')`);
+    const length = await evaluate(target, `(async () => {
+      const { createAuditStore } = await import('/src/storage/audit-store.js');
+      const { buildCompleteReportSummary } = await import('/src/panel/panel-summary.js');
+      const { createInstalledCoreRuleInventory } = await import('/src/core/rules/core-rule-inventory.js');
+      const store = createAuditStore();
+      const revision = await store.getReportRevision(new URLSearchParams(location.search).get('auditId'));
+      const summary = await buildCompleteReportSummary({ model: revision.model, executionCheckpoint: revision.checkpoint,
+        inventory: await createInstalledCoreRuleInventory() });
+      globalThis.__auditaViewDump = JSON.stringify({ model: revision.model, summary, modelRevision: revision.modelRevision, modelHash: revision.modelHash });
+      return globalThis.__auditaViewDump.length;
+    })()`, { awaitPromise: true });
+    const chunks = [];
+    for (let offset = 0; offset < length; offset += 4_000_000) {
+      chunks.push(await evaluate(target, `globalThis.__auditaViewDump.slice(${offset}, ${offset + 4_000_000})`));
+    }
+    await writeFile(join(directory, 'report-view-input.json'), chunks.join(''));
+    return { auditId, length };
+  });
 }
 
 async function readAuditId(panel) {
@@ -2133,7 +2157,7 @@ const TAB_READING_ANSWER = `(async () => {
   if (!confirm) return { answered: false, reason: 'botão de registrar a resposta não abriu', id };
   confirm.click();
   const fresh = await wait(() => {
-    const node = document.querySelector('[data-tab-reading-row="' + id + '"]');
+    const node = document.querySelector('#lay-tab-reading [data-tab-reading-row="' + id + '"]');
     return node?.getAttribute('data-tab-reading-state') === 'nao' ? node : null;
   }, 30_000);
   if (!fresh) return { answered: false, reason: 'a resposta não foi aceita no prazo', id };
@@ -2145,6 +2169,62 @@ const TAB_READING_ANSWER = `(async () => {
 
 /** A seção da leitura por Tab na conferência: o estado inicial, a primeira linha respondida e o bloco
  *  seguinte. Devolve também o que a própria seção diz, porque a captura não conta quantas linhas há. */
+/**
+ * A verificação guiada é a parte da tela em que a pessoa leiga trabalha: o progresso, a primeira pergunta
+ * aberta e a leitura por Tab. Cada combinação de largura (1280 e 380 px) e tema (claro e escuro) vira duas
+ * capturas — o começo da verificação e o começo da leitura por Tab —, recortadas do documento inteiro
+ * (`captureBeyondViewport`), para que a revisão compare as quatro aparências da mesma tela.
+ */
+async function captureGuidedThemes({ target, directory, attempt }) {
+  const result = { screenshots: [], metrics: [] };
+  // `untilSelector`: o recorte vai do começo de `selector` até o fim de `untilSelector` (limitado a `maxHeight`).
+  const clip = async (name, selector, maxHeight, untilSelector = null) => {
+    const box = await evaluate(target, `(() => {
+      const node = document.querySelector(${JSON.stringify(selector)});
+      if (!node) return null;
+      for (let atual = node.parentElement; atual; atual = atual.parentElement) if (atual.tagName === 'DETAILS') atual.open = true;
+      const rect = node.getBoundingClientRect();
+      const until = ${JSON.stringify(untilSelector)} ? document.querySelector(${JSON.stringify(untilSelector)}) : null;
+      const bottom = until ? until.getBoundingClientRect().bottom : rect.bottom;
+      return { x: Math.max(0, rect.left + scrollX - 8), y: Math.max(0, rect.top + scrollY - 8),
+        width: Math.min(document.documentElement.scrollWidth, rect.width + 16), height: bottom - rect.top + 16,
+        overflow: document.documentElement.scrollWidth > innerWidth + 1 };
+    })()`);
+    if (!box) return null;
+    const shot = await command(target, 'Page.captureScreenshot', { format: 'png', captureBeyondViewport: true,
+      clip: { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, maxHeight), scale: 1 } });
+    if (typeof shot?.data !== 'string') return null;
+    return { ...(await writeShot(directory, name, Buffer.from(shot.data, 'base64'))), horizontalOverflow: box.overflow };
+  };
+  for (const width of [1280, 380]) {
+    for (const [scheme, word] of [['light', 'claro'], ['dark', 'escuro']]) {
+      const variant = await attempt(`verificacao-guiada:${width}-${word}`, async () => {
+        await command(target, 'Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
+        await command(target, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
+        try {
+          await evaluate(target, `(() => {
+            const card = document.querySelector('#review-list details.lay-card:not(.answered)');
+            if (card) card.open = true;
+            return true;
+          })()`);
+          await sleep(500);
+          const names = [];
+          const top = await clip(`13-verificacao-${width}-${word}.png`, '.review-controls', width < 600 ? 4_200 : 2_800, '#review-list');
+          if (top) names.push(top);
+          const tab = await clip(`13b-leitura-tab-${width}-${word}.png`, '#lay-tab-reading', width < 600 ? 3_200 : 1_800);
+          if (tab) names.push(tab);
+          return names;
+        } finally {
+          await command(target, 'Emulation.setEmulatedMedia', { media: '', features: [{ name: 'prefers-color-scheme', value: '' }] });
+          await command(target, 'Emulation.clearDeviceMetricsOverride', {});
+        }
+      });
+      for (const saved of variant.value ?? []) { result.screenshots.push(saved.name); result.metrics.push(saved); }
+    }
+  }
+  return result;
+}
+
 async function captureTabReading({ target, directory, attempt }) {
   const report = { present: false, screenshots: [], failure: null };
   const start = await attempt('leitura-tab:estado-inicial', () => evaluate(target, TAB_READING_STATE));
@@ -2209,13 +2289,13 @@ async function captureTabReading({ target, directory, attempt }) {
  * atributos aparecem em outras partes do documento, e a contagem global dava número errado.
  */
 function tabReadingMarkupCounts(markup) {
-  const start = markup.indexOf('<section data-report-tab-reading>');
+  const start = markup.indexOf('data-report-tab-reading=""');
   if (start < 0) return { sections: 0, answers: 0, crops: 0, findings: 0 };
   const end = markup.indexOf('</section>', start);
   const scope = markup.slice(start, end < 0 ? undefined : end);
   return {
     sections: 1,
-    answers: (scope.match(/data-tab-reading-answer=/gu) ?? []).length,
+    answers: (scope.match(/data-report-tab-answer=/gu) ?? []).length,
     crops: (scope.match(/evidence-media--marked/gu) ?? []).length,
     findings: (scope.match(/data-report-tab-reading-finding/gu) ?? []).length,
   };
@@ -2225,7 +2305,7 @@ function tabReadingMarkupCounts(markup) {
 const TAB_READING_ARTIFACT_STATE = `(() => {
   const section = document.querySelector('[data-report-tab-reading]');
   if (!section) return { present: false };
-  const rows = [...section.querySelectorAll('tr[data-tab-reading-row]')];
+  const rows = [...section.querySelectorAll('tr[data-report-tab-row]')];
   const finding = section.querySelector('[data-report-tab-reading-finding]');
   return {
     present: true,
@@ -2233,11 +2313,11 @@ const TAB_READING_ARTIFACT_STATE = `(() => {
     caption: section.querySelector('caption')?.textContent ?? null,
     headers: [...section.querySelectorAll('thead th')].map(node => node.textContent),
     rows: rows.length,
-    answers: rows.map(row => row.getAttribute('data-tab-reading-answer')),
+    answers: rows.map(row => row.getAttribute('data-report-tab-answer')),
     states: rows.map(row => (row.innerText ?? '').replace(/\\s+/gu, ' ').trim().slice(0, 120)),
     crops: section.querySelectorAll('svg.evidence-media--marked').length,
     outlines: section.querySelectorAll('rect[data-evidence-highlight]').length,
-    definitions: section.querySelectorAll('svg.evidence-definitions image').length,
+    definitions: document.querySelectorAll('svg.evidence-definitions image').length,
     legends: [...section.querySelectorAll('figcaption')].length,
     questions: section.querySelectorAll('tbody p').length,
     // A citação normativa NÃO entra aqui: por decisão registrada, esta seção cita a evidência uma vez e a
@@ -2368,12 +2448,9 @@ async function captureDeliveredPrint({ launch, target, directory, attempt }) {
       bytes: html.value.bytes.length,
       mapSections: (markup.match(/data-announcement-map-page=/gu) ?? []).length,
       mapSegments: (markup.match(/data-map-segment-image/gu) ?? []).length,
-      twoColumns: (markup.match(/class="reader-map-columns"/gu) ?? []).length,
       codes: (markup.match(/class="reader-map-code"/gu) ?? []).length,
-      // O nome do mapa vive no `h2` da própria seção (é o mesmo nome do índice). Antes havia também um
-      // `h3` com o mesmo texto logo abaixo, e o relatório dizia duas vezes seguidas a mesma coisa.
-      sectionTitle: /<h2[^>]*>Mapa de leitura da página<\/h2>/u.test(markup),
-      repeatedTitle: /<h3>Mapa de leitura da página<\/h3>/u.test(markup),
+      sectionTitle: /<h2[^>]*>Mapas de leitura e de teclado<\/h2>/u.test(markup),
+      hashMentions: (markup.replace(/<style[^>]*>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>|<meta[^>]*>|<[^>]*>/gu, ' ').match(/hash|sha/giu) ?? []).length,
       // A seção da leitura por Tab no ARQUIVO, medida DENTRO do próprio trecho: `evidence-media--marked` e
       // os atributos de resposta aparecem em outras partes do documento (histórico da revisão, por
       // exemplo), e uma contagem global diria que a seção tem mais respostas do que ela tem.
@@ -2442,7 +2519,7 @@ async function printMapPage({ launch, directory, artifact }) {
     let mapShot = null;
     try {
       const saved = await captureElementClip(page, directory, '12-mapa-impressao-a4.png',
-        '.reader-map-columns', 0, { maxHeight: 1_400 });
+        '.map-grid', 0, { maxHeight: 1_400 });
       mapShot = saved?.name ?? null;
     } catch { /* a captura da folha é acessória: o PDF e a captura do meio de impressão continuam */ }
     await command(page, 'Emulation.setEmulatedMedia', { media: '' });
@@ -2461,7 +2538,7 @@ async function printMapPage({ launch, directory, artifact }) {
     const result = { rendered: true, maps: isolated, pages, byteLength: bytes.length, raster, mapShot,
       screenshot: mapShot ?? (raster ? '12-mapa-do-pdf.png' : null) };
     const figureOnly = await evaluate(page, `(() => {
-      const figure = document.querySelector('.reader-map-segment');
+      const figure = document.querySelector('.map-figure');
       if (!figure) return 0;
       // Fica só o caminho até a figura: os irmãos dela no cartão (título da página, estado, ressalvas)
       // e os irmãos do cartão na seção (título da seção, explicação) saem, senão a página 1 do PDF
@@ -2666,6 +2743,21 @@ function printPageSummary(summary) {
       `${summary.report.evidenceCaptured} capturada(s)` +
       (summary.report.map?.present ? `, mapa: ${(summary.report.map.statuses ?? []).join('/')}` : ', mapa: ausente'));
   }
+  if (summary.report?.lean) {
+    const lean = summary.report.lean;
+    lines.push(`  relatório na tela: ${lean.sections.length} seções (${lean.sections.join(' · ')}); ${lean.cards} cartão(ões) por item; ` +
+      `${lean.priorities} prioridade(s); ${lean.words} palavras visíveis; menções a hash/SHA: ${lean.hashMentions}`);
+  }
+  if (summary.report?.evidenceFiche?.present) {
+    const fiche = summary.report.evidenceFiche;
+    lines.push(`  ficha da galeria: ${fiche.facts?.join(', ')}; contorno: ${fiche.outlined ? 'sim' : 'não'}; ` +
+      `download do PNG: ${fiche.download ? 'sim' : 'não'}; hashes no texto: ${fiche.hashes}`);
+  }
+  if (summary.report?.delivered) {
+    const delivered = summary.report.delivered;
+    lines.push(`  HTML entregue, sem expandir nada: ${delivered.words} palavras visíveis; menções a hash/SHA: ${delivered.hashMentions}; ` +
+      `blocos recolhidos: ${delivered.details}`);
+  }
   if (summary.report?.exportButtons) {
     const choices = summary.report.exportButtons;
     lines.push(`  botões de formato: ${(choices.buttons ?? []).map(button =>
@@ -2738,9 +2830,8 @@ function printPageSummary(summary) {
         `; auditorias no diretório de downloads: ${(print.exportFailure.downloads ?? []).join(', ') || 'nenhuma'}`);
     }
     if (print.html) {
-      lines.push(`    no HTML entregue: ${print.html.mapSegments} trecho(s) de imagem, ${print.html.twoColumns} bloco(s) de duas colunas, ` +
-        `${print.html.codes} código(s) na coluna da direita, título próprio: ${print.html.sectionTitle ? 'sim' : 'NÃO'}` +
-        `, título repetido em h3: ${print.html.repeatedTitle ? 'SIM' : 'não'}`);
+      lines.push(`    no HTML entregue: ${print.html.mapSegments} trecho(s) de imagem de mapa, ${print.html.codes} código(s) na lista completa, ` +
+        `seção dos mapas: ${print.html.sectionTitle ? 'sim' : 'NÃO'}, menções a hash/SHA no texto: ${print.html.hashMentions}`);
       const tab = print.html.tabReading ?? { sections: 0 };
       lines.push(`    no HTML entregue (leitura por Tab): ${tab.sections} seção(ões), ` +
         `${tab.answers ?? 0} resposta(s), ${tab.crops ?? 0} recorte(s) com contorno, ` +

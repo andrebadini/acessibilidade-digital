@@ -3,7 +3,7 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { startFixtureServer, launchUnpackedExtension, resolveRealChromeTestBinary, evaluate } from './support/real-chrome.mjs';
+import { startFixtureServer, launchUnpackedExtension, resolveRealChromeTestBinary, evaluate, command } from './support/real-chrome.mjs';
 
 // O PRODUTO SOB O PRÓPRIO INSTRUMENTO. O Audita audita páginas com o axe-core vendorizado, mas ninguém
 // tinha rodado o axe nas SUPERFÍCIES DO PRÓPRIO PRODUTO — e a primeira medição (rodada 83) achou um
@@ -11,12 +11,12 @@ import { startFixtureServer, launchUnpackedExtension, resolveRealChromeTestBinar
 // arquivo é a guarda permanente: painel (tela inicial e tela de resultado) e relatório em aba própria,
 // medidos no Chrome real com a MESMA versão do axe que o produto usa (4.13.0).
 //
-// Política de asserção, declarada: ZERO violações em qualquer superfície; `incomplete` só é aceito para
-// `color-contrast` no `<text>` do gráfico de rosca — o axe não consegue determinar o fundo de um texto SVG
-// sobreposto pelo anel. O contraste do texto do gráfico foi medido por fora (fórmula WCAG): `#003b71`
-// contra as três superfícies possíveis do cartão dá 11,27:1 (branco), 10,16:1 (`#eef4f8`) e 10,07:1
-// (`#edf3f7`) — acima de 4,5:1 e de 3:1 para texto grande, então a pendência é do instrumento, não do
-// artefato. Qualquer OUTRO id em `incomplete` reprova.
+// Política de asserção, declarada: ZERO violações e ZERO pendências (`incomplete`) em qualquer superfície,
+// com todos os nós pendentes listados (`resultTypes` inclui `incomplete`). Até a 1.1.x a única pendência
+// aceita era o texto de um gráfico de rosca que deixou de existir; na 1.2.0 os ícones ✕/✓ passaram a ser
+// desenhados em SVG (o axe não mede contraste de caractere de símbolo: "nonBmp") e as faixas e números
+// decorativos deixaram de ser pseudoelementos sobrepostos ao texto ("pseudoContent"). Qualquer pendência
+// reprova: o contraste do próprio produto precisa ser mensurável.
 
 const axeSource = await readFile(new URL('../../vendor/axe/axe.js', import.meta.url), 'utf8');
 
@@ -27,29 +27,51 @@ const DOCUMENTO = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"
 <input id="sem-rotulo" type="text">
 </main></body></html>`;
 
-const ROTULOS = { 'PAINEL-INICIAL': 'painel, tela inicial', 'PAINEL-RESULTADO': 'painel, tela de resultado', 'RELATORIO-ABA': 'relatório em aba própria' };
+const ROTULOS = {
+  'PAINEL-INICIAL': 'painel, tela inicial', 'PAINEL-RESULTADO': 'painel, tela de resultado, tema claro',
+  'RELATORIO-ABA': 'relatório em aba própria, tema claro',
+  'PAINEL-RESULTADO-ESCURO': 'painel, tela de resultado, tema escuro', 'RELATORIO-ABA-ESCURO': 'relatório em aba própria, tema escuro',
+};
+
+// O tema segue `prefers-color-scheme` (e o Chrome herda a preferência do sistema): cada superfície de
+// resultado é medida nos dois temas, com a preferência emulada explicitamente.
+async function medirNoTema(target, esquema, rotulo, t) {
+  await command(target, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: esquema }] });
+  assert.equal(await evaluate(target, `matchMedia('(prefers-color-scheme: ${esquema})').matches`), true);
+  // A troca de tema dispara as transições de cor do CSS: medir no meio delas daria contraste de uma cor
+  // intermediária. Espera-se não haver animação em curso (e mais dois quadros).
+  assert.equal(await evaluate(target, `new Promise(resolve => {
+    const quadro = () => new Promise(next => requestAnimationFrame(() => next()));
+    const fim = Date.now() + 5000;
+    (async () => {
+      await quadro(); await quadro();
+      while (document.getAnimations().some(animation => animation.playState === 'running') && Date.now() < fim) await quadro();
+      await quadro(); await quadro();
+      resolve(document.getAnimations().every(animation => animation.playState !== 'running'));
+    })();
+  })`, { awaitPromise: true }), true, 'as transições da troca de tema precisam terminar antes da medição');
+  try { return await medir(target, rotulo, t); }
+  finally { await command(target, 'Emulation.setEmulatedMedia', { features: [] }); }
+}
 
 async function medir(target, rotulo, t) {
   // O script do axe termina numa expressão sem valor; `evaluate` exige um valor serializável de volta.
   assert.equal(await evaluate(target, `${axeSource}\n;true`), true);
   const resultado = await evaluate(target, `(async () => {
     const r = await window.axe.run(document, {
-      resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice'] },
+      resultTypes: ['violations', 'incomplete'], runOnly: { type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa','best-practice'] },
     });
     return {
       versao: window.axe.version,
       violacoes: r.violations.map(v => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, alvo: v.nodes.slice(0, 3).map(n => n.target.join(' ')) })),
-      incompletos: r.incomplete.map(v => ({ id: v.id, nodes: v.nodes.length, alvo: v.nodes.slice(0, 2).map(n => n.target.join(' ')) })),
+      incompletos: r.incomplete.map(v => ({ id: v.id, nodes: v.nodes.length,
+        alvo: v.nodes.map(n => n.target.join(' ') + ' (' + n.any.map(a => a.data?.messageKey ?? '').join(',') + ')') })),
       aprovados: r.passes.length,
     };
   })()`, { awaitPromise: true });
   t.diagnostic(`${rotulo}: axe=${resultado.versao} violações=${resultado.violacoes.length} incompletos=${resultado.incompletos.length} aprovados=${resultado.aprovados}`);
   assert.deepEqual(resultado.violacoes, [], `violações de acessibilidade em ${ROTULOS[rotulo] ?? rotulo}`);
-  const inesperados = resultado.incompletos.filter(item => item.id !== 'color-contrast');
-  assert.deepEqual(inesperados, [], `pendências de instrumento não declaradas em ${ROTULOS[rotulo] ?? rotulo}`);
-  for (const item of resultado.incompletos) {
-    assert.deepEqual(item.alvo, ['text'], 'a única pendência de contraste aceita é o texto do gráfico de rosca');
-  }
+  assert.deepEqual(resultado.incompletos, [], `pendências do axe em ${ROTULOS[rotulo] ?? rotulo}`);
   return resultado;
 }
 
@@ -99,7 +121,8 @@ test('painel e relatório do próprio produto passam o axe vendorizado sem viola
       if (h1) { clearInterval(timer); resolve(true); }
     }, 100);
   })`, { awaitPromise: true });
-  await medir(panel, 'PAINEL-RESULTADO', t);
+  await medirNoTema(panel, 'light', 'PAINEL-RESULTADO', t);
+  await medirNoTema(panel, 'dark', 'PAINEL-RESULTADO-ESCURO', t);
 
   const auditId = await extension.readAttribute(panel, '[data-screen="result"]', 'data-audit-id');
   assert.match(auditId ?? '', /^[A-Za-z0-9._:-]{1,160}$/u);
@@ -110,8 +133,9 @@ test('painel e relatório do próprio produto passam o axe vendorizado sem viola
       if (document.querySelector('[data-report-navigation]')) { clearInterval(timer); resolve(true); }
     }, 100);
   })`, { awaitPromise: true });
-  const medicaoRelatorio = await medir(report, 'RELATORIO-ABA', t);
+  const medicaoRelatorio = await medirNoTema(report, 'light', 'RELATORIO-ABA', t);
   // Não vacuidade: a medição precisa ter examinado regras de verdade.
   assert.ok(medicaoRelatorio.aprovados > 20, `o axe aprovou poucas regras: ${medicaoRelatorio.aprovados}`);
+  await medirNoTema(report, 'dark', 'RELATORIO-ABA-ESCURO', t);
   await extension.close();
 });

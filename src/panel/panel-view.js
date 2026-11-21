@@ -2,7 +2,21 @@ import { highlightActionForOccurrence } from './highlight-action.js';
 import { checklistElement } from '../core/report/checklist-presentation.js';
 import { decodePngDataUrl } from '../core/evidence/png.js';
 import { WCAG22_LEVELS } from '../core/normative/wcag22.js';
+import { NBR17225_ITEMS } from '../core/normative/nbr17225.js';
 import { impactLabel, impactText } from '../core/report/impact-labels.js';
+import { glyphSvgAttributes } from '../core/report/glyph-icons.js';
+
+// Título do item da norma, para o grupo de resultados dizer do que trata, e não só o número.
+const ABNT_ITEM_TITLES = new Map(NBR17225_ITEMS.map(item => [item.id, item.title]));
+// Ícone + palavra de cada classificação: o estado nunca depende só da cor.
+const CLASSIFICATION_RANK = Object.freeze(['failed', 'alert', 'manual-review', 'passed']);
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+const CLASSIFICATION_SYMBOLS = Object.freeze({
+  failed: '✕', alert: '!', 'manual-review': '?', passed: '✓',
+});
+const CLASSIFICATION_SHORT = Object.freeze({
+  failed: 'Falha', alert: 'Alerta', 'manual-review': 'A confirmar', passed: 'Positivo',
+});
 
 const SCREEN_NAMES = Object.freeze(['initial', 'running', 'result', 'unavailable']);
 const GROUPS = Object.freeze(['failed', 'alerts', 'humanReview', 'passed']);
@@ -172,9 +186,10 @@ export function renderPanelView({ view, document, onIntent, onEvent = () => {} }
 
 export function renderPanelReconnectView({ document } = {}) {
   if (typeof document?.createElement !== 'function') throw new TypeError('PANEL_RECONNECT_INPUT_INVALID');
-  const root = section(document, 'panel-screen panel-reconnecting');
+  const root = section(document, 'panel-screen panel-reconnecting panel-state');
   root.dataset.screen = 'reconnecting';
   root.append(
+    stateIcon(document, 'busy'),
     paragraph(document, 'Página alterada', 'status-label status-running'),
     heading(document, 2, 'Reconectando o painel'),
     paragraph(document, 'A página mudou. O resultado local está sendo recuperado com segurança.', 'supporting-copy'),
@@ -185,9 +200,10 @@ export function renderPanelReconnectView({ document } = {}) {
 
 export function renderPanelPreparingView({ document } = {}) {
   if (typeof document?.createElement !== 'function') throw new TypeError('PANEL_PREPARING_INPUT_INVALID');
-  const root = section(document, 'panel-screen panel-connecting');
+  const root = section(document, 'panel-screen panel-connecting panel-state');
   root.dataset.screen = 'connecting';
   root.append(
+    stateIcon(document, 'busy'),
     paragraph(document, 'Conexão local', 'status-label status-running'),
     heading(document, 2, 'Preparando o painel'),
     paragraph(document, 'A conexão local está sendo preparada com segurança.', 'supporting-copy'),
@@ -198,9 +214,10 @@ export function renderPanelPreparingView({ document } = {}) {
 
 export function renderPanelStaticUnavailableView({ document } = {}) {
   if (typeof document?.createElement !== 'function') throw new TypeError('PANEL_STATIC_UNAVAILABLE_INPUT_INVALID');
-  const root = section(document, 'panel-screen panel-unavailable');
+  const root = section(document, 'panel-screen panel-unavailable panel-state');
   root.dataset.screen = 'unavailable';
   root.append(
+    stateIcon(document, 'blocked'),
     paragraph(document, 'Painel indisponível', 'status-label status-unavailable'),
     heading(document, 2, 'Não foi possível preparar o painel'),
     paragraph(document, 'Abra novamente pelo botão da extensão.', 'supporting-copy'),
@@ -209,35 +226,52 @@ export function renderPanelStaticUnavailableView({ document } = {}) {
   return root;
 }
 
+// Figura decorativa das telas de estado (preparando, indisponível, recarregou): só reforça o rótulo
+// em texto que vem logo depois, por isso fica fora da árvore de acessibilidade.
+function stateIcon(document, kind) {
+  const icon = document.createElement('span');
+  icon.className = `state-icon state-icon-${kind}`;
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = kind === 'busy' ? '' : kind === 'blocked' ? '!' : kind === 'reload' ? '↻' : '✓';
+  return icon;
+}
+
 function renderInitial(document, view, emit, onEvent) {
   const root = section(document, 'panel-screen panel-initial');
   root.dataset.screen = 'initial';
-  root.append(
+  const intro = section(document, 'initial-intro');
+  intro.append(
     heading(document, 2, 'Avaliar acessibilidade'),
-    paragraph(document, 'A auditoria acontece localmente nesta página e não envia o conteúdo para serviços externos.', 'lead'),
+    paragraph(document, 'Verifica a página pela ABNT NBR 17225 e pela WCAG 2.2, localmente, sem enviar o conteúdo a serviços externos.', 'lead'),
   );
-  root.append(paragraph(
+  root.append(intro);
+  const privacyCopy = paragraph(
     document,
     view.entryMode === 'batch' && view.captureMode === 'no-pixels'
       ? 'O lote é avaliado sem capturar imagens. Tudo permanece neste dispositivo.'
       : LOCAL_PIXEL_NOTICE,
     'privacy-local-copy',
-  ));
+  );
   if (view.entryMode === 'single-url') {
-    root.append(renderSingleUrlEntry(document, view, emit, onEvent));
+    root.append(privacyCopy, renderSingleUrlEntry(document, view, emit, onEvent));
     return root;
   }
   if (view.entryMode === 'batch') {
-    root.append(renderBatchEntry(document, view, emit, onEvent));
+    root.append(privacyCopy, renderBatchEntry(document, view, emit, onEvent));
     return root;
   }
-  root.append(renderCaptureModeChoices(document, view.captureMode, onEvent));
+  root.append(renderCaptureModeChoices(document, view.captureMode, onEvent), privacyCopy);
   const choices = section(document, 'source-choices');
   choices.setAttribute('aria-label', 'Escolher origem da auditoria');
+  const others = section(document, 'source-others');
+  others.append(
+    paragraph(document, 'Ou avalie', 'source-others-label'),
+    actionButton(document, 'Outra URL', 'OPEN_URL_FORM', 'open-url-form', emit, 'tertiary-action'),
+    actionButton(document, 'Lote de páginas', 'OPEN_BATCH_FORM', 'open-batch-form', emit, 'tertiary-action'),
+  );
   choices.append(
-    actionButton(document, 'Auditar a página atual', 'START_ATTACHED', 'start-attached', emit, 'primary-action'),
-    actionButton(document, 'Outra URL', 'OPEN_URL_FORM', 'open-url-form', emit, 'secondary-action'),
-    actionButton(document, 'Lote de páginas', 'OPEN_BATCH_FORM', 'open-batch-form', emit, 'secondary-action'),
+    actionButton(document, 'Auditar a página atual', 'START_ATTACHED', 'start-attached', emit, 'primary-action start-action'),
+    others,
   );
   root.append(choices, liveRegion(document, 'Escolha como iniciar a auditoria.'));
   return root;
@@ -361,15 +395,15 @@ function renderCaptureModeChoices(document, selectedMode, onEvent) {
   legend.textContent = 'Modo de evidência';
   const explanation = paragraph(
     document,
-    'Escolha quanta evidência visual pode ser coletada. Você poderá confirmar antes de qualquer captura sensível.',
+    'Quanta evidência visual coletar. Você poderá confirmar antes de qualquer captura sensível.',
     'capture-mode-intro',
   );
   const options = document.createElement('div');
   options.className = 'capture-mode-options';
   const definitions = [
-    ['full-evidence', 'Evidência completa', 'Captura a página e os elementos quando isso for necessário para documentar a auditoria.'],
-    ['element-only', 'Somente elementos', 'Captura apenas os elementos relacionados às ocorrências encontradas.'],
-    ['no-pixels', 'Sem imagens', 'Executa a auditoria sem capturar pixels. É a opção mais reservada.'],
+    ['full-evidence', 'Evidência completa', 'Captura a página e os elementos quando necessário.'],
+    ['element-only', 'Somente elementos', 'Captura apenas os elementos relacionados às ocorrências.'],
+    ['no-pixels', 'Sem imagens', 'Não captura pixels. A opção mais reservada.'],
   ];
   for (const [mode, labelText, description] of definitions) {
     const option = document.createElement('label');
@@ -436,12 +470,24 @@ function renderRunning(document, view, emit) {
   }
   const phases = renderRunningPhases(document, current);
   root.append(
-    progress,
+    progressMeter(document, progress, current ? current.percent : null),
     phases,
     actionButton(document, 'Cancelar auditoria', 'CANCEL_AUDIT', 'cancel-audit', emit, 'danger-action'),
     liveRegion(document, status),
   );
   return root;
+}
+
+// Barra de progresso com o percentual que o trabalhador já confirmou, escrito ao lado. Sem
+// atualização confirmada, a barra fica indeterminada e nenhum número é inventado.
+function progressMeter(document, progress, percent) {
+  const meter = section(document, 'progress-meter');
+  const value = document.createElement('span');
+  value.className = 'progress-value';
+  value.setAttribute('aria-hidden', 'true');
+  value.textContent = percent === null ? '' : `${Math.round(percent)}%`;
+  meter.append(progress, value);
+  return meter;
 }
 
 function renderRunningPhases(document, current) {
@@ -462,8 +508,16 @@ function renderRunningPhases(document, current) {
     indicator.setAttribute('aria-hidden', 'true');
     indicator.textContent = phaseState === 'complete' ? '✓' : phaseState === 'current' ? '●' : '○';
     const phaseLabel = document.createElement('span');
-    phaseLabel.textContent = phaseState === 'complete' ? `${label} — concluída`
-      : phaseState === 'current' ? `${label} — em andamento` : label;
+    phaseLabel.className = 'phase-label';
+    phaseLabel.textContent = label;
+    if (phaseState !== 'pending') {
+      const phaseStatus = document.createElement('span');
+      phaseStatus.className = 'phase-status';
+      // O travessão fica só para leitores de tela; na tela, o estado aparece em linha própria.
+      phaseStatus.append(span(document, ' — ', 'visually-hidden'),
+        span(document, phaseState === 'complete' ? 'concluída' : 'em andamento'));
+      phaseLabel.append(phaseStatus);
+    }
     item.append(indicator, phaseLabel);
     phases.append(item);
   }
@@ -505,7 +559,8 @@ function renderBatchRunning(root, document, view, emit, started, current) {
   const pageProgress = current && Number.isSafeInteger(page) && page > 0 && Number.isSafeInteger(total)
     ? { percent: Math.max(0, Math.min(100, Number((current.percent * total - (page - 1) * 100).toFixed(8)))) }
     : null;
-  root.append(progress, renderRunningPhases(document, pageProgress));
+  root.append(progressMeter(document, progress, current ? current.percent : null),
+    renderRunningPhases(document, pageProgress));
   if (view.batch.warnings.length > 0) {
     const warnings = section(document, 'batch-warnings');
     warnings.append(heading(document, 3, 'Avisos da lista'));
@@ -596,14 +651,19 @@ function renderResult(document, view, emit, onEvent) {
   root.dataset.screen = 'result';
   root.dataset.auditId = view.auditId;
 
+  // Cabeçalho do resultado: estado, página avaliada e quando. "Refazer" é a ação discreta da tela.
   const identity = section(document, 'result-identity');
   identity.append(
     paragraph(document, statusText(summary.identity.status), `status-label status-${statusClass(summary.identity.status)}`),
+    actionButton(document, 'Refazer auditoria', 'NEW_AUDIT', 'new-audit', emit, 'tertiary-action new-audit-action', {},
+      view.highlight.state === 'busy' || ['showing', 'hiding'].includes(view.markers.status)),
     paragraph(document, summary.identity.finalUrl, 'result-url'),
+    paragraph(document, formatCompletedAt(summary.identity.completedAt), 'result-time'),
   );
   root.append(identity);
 
   const summaryHeading = heading(document, 2, 'Resumo da avaliação');
+  summaryHeading.className = 'section-title';
   summaryHeading.dataset.focusId = 'result-summary';
   summaryHeading.setAttribute('tabindex', '-1');
   root.append(summaryHeading, renderMetrics(document, summary.counts, view.filters.result, onEvent));
@@ -611,14 +671,11 @@ function renderResult(document, view, emit, onEvent) {
 
   const ready = section(document, 'report-ready');
   ready.dataset.reportReady = '';
-  const reportStatus = paragraph(document, 'Exportação: HTML, PDF, CSV ou JSON.', 'report-launch-status');
+  const reportStatus = paragraph(document, 'No relatório: revisão guiada e arquivos HTML, PDF, CSV e JSON.', 'report-launch-status');
   reportStatus.dataset.reportLaunchStatus = '';
   ready.append(
     heading(document, 2, 'Seu relatório está pronto'),
-    paragraph(document, 'No relatório: o quadro de constatações dos requisitos obrigatórios, com frases prontas para citar, e a revisão guiada, em linguagem simples, para concluir o que depende do seu olhar.', 'report-ready-guide'),
     actionButton(document, 'Abrir relatório completo', 'OPEN_REPORT', 'open-report', emit, 'primary-action report-action'),
-    actionButton(document, 'Refazer auditoria', 'NEW_AUDIT', 'new-audit', emit, 'secondary-action', {},
-      view.highlight.state === 'busy' || ['showing', 'hiding'].includes(view.markers.status)),
     reportStatus,
   );
   root.append(ready, renderPageMarkerReview(document, view.markers, emit));
@@ -657,21 +714,22 @@ function renderResult(document, view, emit, onEvent) {
     if (dimension === 'abnt') continue;
     filters.append(renderFilter(document, dimension, summary.distributions[dimension], view.filters[dimension], onEvent));
   }
-  root.append(filters, heading(document, 2, 'Resultados por item ABNT'));
+  const findingsHeading = heading(document, 2, 'Resultados por item ABNT');
+  findingsHeading.className = 'section-title';
+  root.append(findingsHeading, filters);
   root.append(renderAbntGroups(document, view, emit, onEvent));
   const guidance = document.createElement('details');
   guidance.className = 'result-guidance';
   guidance.dataset.resultGuidance = '';
   const guidanceLabel = document.createElement('summary');
-  guidanceLabel.textContent = 'Como interpretar e refazer a avaliação';
+  guidanceLabel.textContent = 'Cobertura e como ler os resultados';
   guidanceLabel.dataset.focusId = 'result-guidance';
   guidance.append(guidanceLabel,
-    paragraph(document, formatCompletedAt(summary.identity.completedAt), 'result-time'),
-    paragraph(document, 'Abra um item ABNT para consultar suas verificações e ocorrências. Uma verificação pode encontrar vários elementos na página.', 'supporting-copy'),
-    paragraph(document, 'Refazer auditoria inicia uma nova avaliação. O resultado anterior não é apagado; você poderá escolher a página e o modo novamente.', 'supporting-copy'),
+    paragraph(document, 'Cada item ABNT reúne verificações; uma verificação pode encontrar vários elementos na página.', 'supporting-copy'),
+    paragraph(document, 'Refazer auditoria inicia uma nova avaliação sem apagar o resultado anterior.', 'supporting-copy'),
     coverage);
   root.append(guidance);
-  for (const limitation of summary.limitations.codes) root.append(paragraph(document, limitation, 'supporting-copy'));
+  for (const limitation of summary.limitations.codes) root.append(paragraph(document, limitation, 'supporting-copy result-limitation'));
 
   const activeOccurrenceId = view.highlight.state === 'active' ||
     (view.highlight.state === 'busy' && view.highlight.operation === 'clear')
@@ -687,16 +745,20 @@ function renderResult(document, view, emit, onEvent) {
   return root;
 }
 
+const METRICS = Object.freeze([
+  ['Falhas confirmadas', 'errors', 'failure', 'failed', '✕', 'falhas', 'falha'],
+  ['Recomendações e alertas', 'alerts', 'alert', 'alerts', '!', 'alertas', 'alerta'],
+  ['Suspeitas a confirmar', 'humanReview', 'review', 'humanReview', '?', 'a confirmar', 'a confirmar'],
+  ['Resultados positivos', 'positive', 'success', 'passed', '✓', 'positivos', 'positivo'],
+]);
+
 function renderMetrics(document, counts, selected, onEvent) {
   const wrapper = section(document, 'metric-grid');
   wrapper.setAttribute('aria-label', 'Resumo dos resultados');
-  const metrics = [
-    ['Falhas confirmadas', counts.errors, 'failure', 'failed'],
-    ['Recomendações e alertas', counts.alerts, 'alert', 'alerts'],
-    ['Suspeitas a confirmar', counts.humanReview, 'review', 'humanReview'],
-    ['Resultados positivos', counts.positive, 'success', 'passed'],
-  ];
-  for (const [label, value, kind, group] of metrics) {
+  const cards = document.createElement('div');
+  cards.className = 'metric-cards';
+  for (const [label, countName, kind, group, symbol] of METRICS) {
+    const value = counts[countName];
     const item = document.createElement('button');
     item.setAttribute('type', 'button');
     item.className = `metric metric-${kind}`;
@@ -706,23 +768,68 @@ function renderMetrics(document, counts, selected, onEvent) {
     item.addEventListener('click', () => onEvent({
       type: 'FILTER_SET', filter: 'result', values: selected.includes(group) ? [] : [group], focusId: `metric-${group}`,
     }));
+    const icon = glyphIcon(document, symbol, 'metric-icon');
+    const figure = span(document, '', 'metric-figure');
+    figure.append(icon, span(document, String(value.checkKeys), 'metric-value'), span(document, ' verificações', 'metric-unit'));
     item.append(
-      paragraph(document, String(value.checkKeys), 'metric-value'),
-      paragraph(document, label, 'metric-label'),
-      paragraph(document, 'verificações', 'metric-unit'),
-      paragraph(document, occurrenceText(value.occurrences), 'metric-occurrences'),
+      figure,
+      span(document, ` ${label}`, 'metric-label'),
+      span(document, ` ${occurrenceText(value.occurrences)}`, 'metric-occurrences'),
     );
-    wrapper.append(item);
+    cards.append(item);
   }
-  const all = document.createElement('button');
-  all.setAttribute('type', 'button');
-  all.className = 'secondary-action';
-  all.dataset.focusId = 'metric-all';
-  all.setAttribute('aria-pressed', String(selected.length === 0));
-  all.textContent = 'Todos os tipos de resultado';
-  all.addEventListener('click', () => onEvent({ type: 'FILTER_SET', filter: 'result', values: [], focusId: 'metric-all' }));
-  wrapper.append(all);
+  wrapper.append(cards, renderDistribution(document, counts));
+  // "Todos" só aparece quando um tipo está filtrado; ao limpar, o foco volta ao cartão que filtrava.
+  if (selected.length > 0) {
+    const all = document.createElement('button');
+    all.setAttribute('type', 'button');
+    all.className = 'tertiary-action metric-all';
+    all.dataset.focusId = 'metric-all';
+    all.setAttribute('aria-pressed', 'false');
+    all.textContent = 'Mostrar todos os tipos de resultado';
+    all.addEventListener('click', () => onEvent({
+      type: 'FILTER_SET', filter: 'result', values: [], focusId: `metric-${selected[0]}`,
+    }));
+    wrapper.append(all);
+  }
   return wrapper;
+}
+
+// Barra segmentada com a proporção entre os quatro tipos de verificação. A barra é só figura: a
+// legenda ao lado diz os mesmos números em texto, com o percentual.
+function renderDistribution(document, counts) {
+  const values = METRICS.map(([, countName]) => counts[countName].checkKeys);
+  const total = values.reduce((sum, value) => sum + value, 0);
+  const block = section(document, 'metric-distribution');
+  const bar = document.createElement('div');
+  bar.className = 'distribution-bar';
+  bar.setAttribute('aria-hidden', 'true');
+  const widths = segmentWeights(values);
+  const legend = document.createElement('ul');
+  legend.className = 'distribution-legend';
+  legend.setAttribute('aria-label', total === 1 ? 'Proporção da verificação' : `Proporção entre as ${total} verificações`);
+  for (const [index, [, , kind, , symbol, plural, singular]] of METRICS.entries()) {
+    if (widths[index] > 0) {
+      bar.append(span(document, '', `distribution-segment segment-${kind} seg-w-${widths[index]}`));
+    }
+    const item = document.createElement('li');
+    item.className = `legend-${kind}`;
+    const swatch = glyphIcon(document, symbol, 'legend-swatch');
+    const share = total > 0 ? ` (${Math.round(values[index] * 100 / total)}%)` : '';
+    item.append(swatch, span(document, `${values[index]} ${values[index] === 1 ? singular : plural}${share}`));
+    legend.append(item);
+  }
+  if (total === 0) bar.append(span(document, '', 'distribution-segment segment-empty seg-w-100'));
+  block.append(bar, legend);
+  return block;
+}
+
+// Peso de cada segmento em pontos percentuais inteiros (1 a 100), para a largura vir de uma classe
+// e não de estilo em linha. Um tipo presente nunca some da barra: recebe ao menos 2 pontos.
+function segmentWeights(values) {
+  const total = values.reduce((sum, value) => sum + value, 0);
+  if (total === 0) return values.map(() => 0);
+  return values.map(value => value > 0 ? Math.min(100, Math.max(2, Math.round(value * 100 / total))) : 0);
 }
 
 function renderPageMarkerReview(document, markers, emit) {
@@ -735,6 +842,7 @@ function renderPageMarkerReview(document, markers, emit) {
   wrapper.append(
     heading(document, 2, 'Conferir na página'),
   );
+  if (['reload-offer', 'changed-address'].includes(markers.status)) wrapper.dataset.markerAttention = '';
 
   // When the page has no live extension surface the offer cannot succeed, so the primary
   // action stops promising a retry and moves the person to the recorded evidence instead. A page
@@ -752,7 +860,8 @@ function renderPageMarkerReview(document, markers, emit) {
           : unavailable ? 'Ver evidências no relatório' : 'Mostrar sinais na página',
     offerReload ? 'SHOW_PAGE_MARKERS_RELOADED' : changedAddress ? 'NEW_AUDIT'
       : unavailable ? 'OPEN_REPORT' : 'SHOW_PAGE_MARKERS', 'page-marker-action', emit,
-    unavailable ? 'secondary-action page-marker-action' : 'primary-action page-marker-action', {}, markers.status === 'showing');
+    offerReload || changedAddress ? 'primary-action page-marker-action' : 'secondary-action page-marker-action', {},
+    markers.status === 'showing');
   if (unavailable) {
     action.setAttribute('aria-label', 'Ver evidências no relatório: os sinais não podem ser mostrados nesta página');
   }
@@ -934,16 +1043,32 @@ function renderAbntGroups(document, view, emit, onEvent) {
       }
     }
   }
-  for (const [id, rows] of [...byItem].sort(([a], [b]) => a.localeCompare(b, 'pt-BR', { numeric: true }))) {
+  // Itens com falha primeiro, depois alertas, suspeitas e positivos; dentro de cada faixa, na ordem da norma.
+  const worstRank = rows => Math.min(...rows.map(({ card }) => rankOf(card.classification)));
+  const ordered = [...byItem].sort(([a, rowsA], [b, rowsB]) =>
+    worstRank(rowsA) - worstRank(rowsB) || a.localeCompare(b, 'pt-BR', { numeric: true }));
+  for (const [id, rows] of ordered) {
     const disclosure = document.createElement('details');
     disclosure.className = 'abnt-result-group';
     disclosure.dataset.abntGroup = id;
     disclosure.open = rows.some(({ card }) => card.occurrenceIds.includes(view.selectedOccurrenceId));
     const label = document.createElement('summary');
     const occurrences = new Set(rows.flatMap(({ card }) => card.occurrenceIds));
+    const worst = CLASSIFICATION_RANK[worstRank(rows)] ?? 'manual-review';
+    disclosure.dataset.worstClassification = worst;
+    const itemTitle = ABNT_ITEM_TITLES.get(id);
     const title = id === '__none__' ? 'Sem item ABNT associado' : id === '__unresolved__'
       ? 'Verificações com vários itens associados — consulte o relatório' : `ABNT ${id}`;
-    label.textContent = `${title} · ${rows.length} ${rows.length === 1 ? 'verificação' : 'verificações'} · ${occurrenceText(occurrences.size)} exibidas`;
+    const icon = glyphIcon(document, CLASSIFICATION_SYMBOLS[worst], `group-icon group-icon-${worst}`);
+    const text = span(document, '', 'group-text');
+    // Os separadores ficam só para leitores de tela: na tela, cada parte ocupa a própria linha.
+    const separator = () => span(document, ' · ', 'visually-hidden');
+    text.append(span(document, title, 'group-id'));
+    if (itemTitle) text.append(separator(), span(document, itemTitle, 'group-title'));
+    text.append(separator(), span(document,
+      `${CLASSIFICATION_SHORT[worst]} · ${rows.length} ${rows.length === 1 ? 'verificação' : 'verificações'} · ${occurrenceText(occurrences.size)}`,
+      'group-meta'));
+    label.append(icon, text);
     label.dataset.focusId = `abnt-group-${id}`;
     disclosure.append(label);
     for (const name of GROUPS) {
@@ -1026,6 +1151,7 @@ function renderCard(document, card, view, emit) {
   root.dataset.checkKey = card.checkKey;
   root.dataset.classification = card.classification;
   root.dataset.context = card.context;
+  const meta = cardMeta(document, card);
   if (card.occurrenceIds.length === 1) {
     const occurrenceId = card.occurrenceIds[0];
     const selected = view.selectedOccurrenceId === occurrenceId;
@@ -1038,10 +1164,10 @@ function renderCard(document, card, view, emit) {
       pageMarkerButtonTitle(document, ` · ${card.title}`),
     );
     button.setAttribute('aria-pressed', String(selected));
-    root.append(button);
+    root.append(button, meta);
     appendDirectHighlight(root, document, card, occurrenceId, view, emit);
   } else if (card.occurrenceIds.length > 1) {
-    root.append(heading(document, 4, card.title));
+    root.append(heading(document, 4, card.title), meta);
     const occurrences = section(document, 'occurrence-options');
     occurrences.setAttribute('role', 'group');
     occurrences.setAttribute('aria-label', `Ocorrências de ${card.title}`);
@@ -1063,23 +1189,35 @@ function renderCard(document, card, view, emit) {
     }
     root.append(occurrences);
   } else {
-    root.append(heading(document, 4, card.title));
+    root.append(heading(document, 4, card.title), meta);
   }
-  root.append(
-    paragraph(document, classificationLabel(card.classification), 'card-classification'),
-    paragraph(document, impactText(card.impact, card.displayOutcome === 'cantTell',
-      { positive: card.classification === 'passed' || card.displayOutcome === 'passed' }) ?? 'Sem impacto associado', 'card-impact'),
-    paragraph(document, card.abntItemIds.length ? `ABNT ${card.abntItemIds.join(', ')}` : 'Sem item ABNT associado', 'card-normative'),
-    paragraph(document, card.wcag.length ? `WCAG ${card.wcag.join(', ')}` : 'Sem critério WCAG associado', 'card-normative'),
-    paragraph(document, occurrenceText(card.occurrenceIds.length), 'card-occurrences'),
-  );
   return root;
+}
+
+// Linha de selos do cartão: resultado, impacto, item ABNT, critério WCAG e número de ocorrências.
+function cardMeta(document, card) {
+  const meta = document.createElement('div');
+  meta.className = 'card-meta';
+  const positive = card.classification === 'passed' || card.displayOutcome === 'passed';
+  meta.append(paragraph(document, classificationLabel(card.classification),
+    `card-classification pill pill-${card.classification}`));
+  const impact = impactText(card.impact, card.displayOutcome === 'cantTell', { positive });
+  if (impact || !positive) {
+    meta.append(paragraph(document, impact ?? 'Sem impacto associado',
+      `card-impact pill impact-badge${impact ? ` impact-${card.impact}` : ''}`));
+  }
+  meta.append(
+    paragraph(document, card.abntItemIds.length ? `ABNT ${card.abntItemIds.join(', ')}` : 'Sem item ABNT associado', 'card-normative pill'),
+    paragraph(document, card.wcag.length ? `WCAG ${card.wcag.join(', ')}` : 'Sem critério WCAG associado', 'card-normative pill'),
+    paragraph(document, occurrenceText(card.occurrenceIds.length), 'card-occurrences pill'),
+  );
+  return meta;
 }
 
 function appendDirectHighlight(root, document, card, occurrenceId, view, emit, ordinal = null) {
   if (view.screen !== 'result' || !['top-document', 'mixed'].includes(card.context)) return;
   const button = actionButton(document, 'Destacar elemento na página', 'HIGHLIGHT_PAGE_OCCURRENCE',
-    `direct-highlight-${occurrenceId}`, emit, 'secondary-action direct-highlight', { occurrenceId },
+    `direct-highlight-${occurrenceId}`, emit, 'tertiary-action direct-highlight', { occurrenceId },
     ['showing', 'hiding'].includes(view.markers.status));
   button.setAttribute('aria-label', `Destacar elemento na página: ${card.title}${ordinal === null ? '' : `, ocorrência ${ordinal}`}`);
   root.append(button);
@@ -1297,12 +1435,11 @@ function technicalBlock(document, technical, expanded, onEvent) {
   summary.textContent = 'Evidências técnicas';
   block.append(summary);
   bindDisclosure(block, expanded, 'technical-summary', onEvent);
-  block.append(
-    paragraph(document, `Mecanismo: ${technical.engine} ${technical.version}`),
-    paragraph(document, `Regra: ${technical.ruleId}`),
-  );
   if (technical.selector) block.append(labeledCode(document, 'Seletor sanitizado', technical.selector));
   if (technical.snippet) block.append(labeledCode(document, 'Trecho sanitizado', technical.snippet));
+  if (!technical.selector && !technical.snippet) {
+    block.append(paragraph(document, 'Nenhum seletor ou trecho registrado para esta ocorrência.'));
+  }
   return block;
 }
 
@@ -1325,12 +1462,13 @@ function labeledCode(document, label, value) {
 }
 
 function renderUnavailable(document, view, emit) {
-  const root = section(document, 'panel-screen panel-unavailable');
+  const root = section(document, 'panel-screen panel-unavailable panel-state');
   root.dataset.screen = 'unavailable';
   // A recarga da própria página não é falha do painel: o rótulo e o título dizem o que houve com a auditoria.
   const reloaded = typeof view.reason === 'string' && view.reason.startsWith('A página recarregou');
   const notStarted = reloaded && view.reason.includes('não começou');
   root.append(
+    stateIcon(document, reloaded ? 'reload' : 'blocked'),
     paragraph(document, reloaded ? 'Página recarregada' : 'Painel indisponível', 'status-label status-unavailable'),
     heading(document, 2, notStarted ? 'A auditoria não começou'
       : reloaded ? 'A auditoria foi interrompida' : 'Não foi possível mostrar a auditoria'),
@@ -1362,29 +1500,35 @@ function actionButton(document, label, intent, focusId, emit, className, fields 
 }
 
 function appendPersonaControls(root, document, persona, emit) {
-  const section = document.createElement('section');
-  section.className = 'persona-controls';
-  section.dataset.personaControls = '';
-  section.setAttribute('aria-label', 'Simular experiência');
-  section.append(heading(document, 2, 'Simular experiência'));
+  const controls = document.createElement('section');
+  controls.className = 'persona-controls';
+  controls.dataset.personaControls = '';
+  controls.setAttribute('aria-label', 'Simular experiência');
+  controls.append(heading(document, 2, 'Simular experiência'));
   if (root.dataset.screen !== 'running') {
-    section.append(actionButton(document, 'Conferir leitura por Tab', 'OPEN_TAB_READING',
-      'open-tab-reading', emit, 'secondary-action'));
+    const tabReading = section(document, 'tab-reading-entry');
+    tabReading.append(
+      actionButton(document, 'Conferir leitura por Tab', 'OPEN_TAB_READING', 'open-tab-reading', emit, 'secondary-action'),
+      paragraph(document, 'Sequência de Tab, nomes acessíveis e controles que podem ser pulados, com ou sem áudio.',
+        'tab-reading-help'),
+    );
+    controls.append(tabReading);
   }
   const modes = document.createElement('div');
   modes.className = 'persona-mode-buttons';
+  modes.setAttribute('role', 'group');
+  modes.setAttribute('aria-label', 'Simulações');
   for (const [mode, label] of [['reader', 'Leitura simulada'], ['achromatopsia', 'Acromatopsia'], ['keyboard', 'Somente teclado']]) {
     const button = actionButton(document, label, 'PERSONA_SELECT', `persona-${mode}`, emit, 'persona-mode', { mode });
     button.dataset.personaMode = mode;
     button.setAttribute('aria-pressed', String(persona.mode === mode));
     modes.append(button);
   }
-  section.append(modes, paragraph(document, persona.message, 'persona-message'));
-  section.querySelector('p').dataset.personaMessage = '';
-  if (root.dataset.screen !== 'running') section.append(paragraph(document,
-    'Relatório complementar, com ou sem áudio: sequência de Tab, nomes acessíveis e controles que podem ser pulados.', 'tab-reading-help'));
+  const message = paragraph(document, persona.message, 'persona-message');
+  message.dataset.personaMessage = '';
+  controls.append(modes, message);
   if (persona.mode === 'reader') {
-    section.dataset.readerActive = 'true';
+    controls.dataset.readerActive = 'true';
     const caption = document.createElement('div');
     caption.className = 'reader-caption-card';
     caption.setAttribute('role', 'region');
@@ -1395,7 +1539,7 @@ function appendPersonaControls(root, document, persona, emit) {
     text.dataset.readerCaption = '';
     caption.append(heading(document, 3, 'Legenda da leitura'), position, text,
       paragraph(document, 'Estimativa do anúncio. A experiência pode variar entre leitores de tela.', 'reader-disclaimer'));
-    section.append(caption);
+    controls.append(caption);
     const voiceControls = document.createElement('div');
     voiceControls.dataset.readerVoiceControls = '';
     if (!persona.voiceId || ['unavailable', 'error'].includes(persona.speechAvailability)) {
@@ -1404,7 +1548,7 @@ function appendPersonaControls(root, document, persona, emit) {
         'persona-reader-enable-voice', emit, 'secondary-action',
       ));
     }
-    section.append(voiceControls);
+    controls.append(voiceControls);
     const transport = document.createElement('div');
     transport.className = 'persona-transport';
     for (const [intent, label] of [
@@ -1412,14 +1556,14 @@ function appendPersonaControls(root, document, persona, emit) {
       ['PERSONA_READER_TOGGLE', persona.readerPaused ? 'Continuar' : 'Pausar'],
       ['PERSONA_READER_NEXT', 'Próximo'], ['PERSONA_END', 'Encerrar'],
     ]) transport.append(actionButton(document, label, intent, `persona-${intent.toLowerCase()}`, emit, 'secondary-action'));
-    section.append(transport);
+    controls.append(transport);
   } else if (persona.mode !== null) {
-    section.append(actionButton(
+    controls.append(actionButton(
       document, 'Encerrar simulação', 'PERSONA_END', 'persona-end', emit, 'secondary-action',
     ));
   }
-  if (persona.mode === 'reader') root.replaceChildren(section, ...root.children);
-  else root.append(section);
+  if (persona.mode === 'reader') root.replaceChildren(controls, ...root.children);
+  else root.append(controls);
   return root;
 }
 
@@ -1450,6 +1594,32 @@ function section(document, className) {
 
 function heading(document, level, value) {
   const element = document.createElement(`h${level}`);
+  element.textContent = value;
+  return element;
+}
+
+// Ícone decorativo de estado. ✕ e ✓ são desenhados em SVG (veja `glyph-icons.js`); `!`, `?` e `—` ficam
+// como texto. `data-symbol` guarda o símbolo para quem precisa conferir qual ícone foi usado.
+function glyphIcon(document, symbol, className) {
+  // Sem `createElementNS` (documento mínimo), o símbolo continua como texto.
+  const attributes = typeof document.createElementNS === 'function' ? glyphSvgAttributes(symbol) : null;
+  const icon = span(document, attributes ? '' : symbol, className);
+  icon.setAttribute('aria-hidden', 'true');
+  icon.dataset.symbol = symbol;
+  if (attributes) {
+    const svg = document.createElementNS(SVG_NAMESPACE, 'svg');
+    for (const [name, value] of Object.entries(attributes.svg)) svg.setAttribute(name, value);
+    const path = document.createElementNS(SVG_NAMESPACE, 'path');
+    for (const [name, value] of Object.entries(attributes.path)) path.setAttribute(name, value);
+    svg.append(path);
+    icon.append(svg);
+  }
+  return icon;
+}
+
+function span(document, value, className = '') {
+  const element = document.createElement('span');
+  element.className = className;
   element.textContent = value;
   return element;
 }
@@ -1775,6 +1945,10 @@ function filterHeading(dimension) {
 function filterLabel(dimension, value) { return dimension === 'impact' ? impactLabel(value) : value; }
 function groupHeading(name) {
   return ({ failed: 'Falhas confirmadas', alerts: 'Recomendações e alertas', humanReview: 'Suspeitas a confirmar', passed: 'Resultados positivos' })[name];
+}
+function rankOf(classification) {
+  const rank = CLASSIFICATION_RANK.indexOf(classification);
+  return rank === -1 ? 2 : rank;
 }
 function classificationLabel(value) {
   return ({ failed: 'Falha confirmada', alert: 'Alerta', 'manual-review': 'Revisão humana', passed: 'Resultado positivo' })[value] ?? value;

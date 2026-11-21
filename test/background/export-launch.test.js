@@ -1290,3 +1290,31 @@ test('export audit cleanup is serialized across authorities sharing the same dur
   assert.deepEqual(await env.sessionArea.get(null), {});
   assert.deepEqual(env.forbidden, []);
 });
+
+test('tentativa que falhou sem avisar o worker não bloqueia uma nova exportação', async () => {
+  const env = navigationFixture();
+  assert.equal((await env.authority.requestExport(env.request)).ok, true);
+  assert.equal((await env.authority.connect({ auditId: env.auditId, sender: env.sender })).ok, true);
+  // A página de exportação gravou a falha (revisão nova, exclusividade solta) e não há recibo da tentativa.
+  let lease = { active: true, revision: 1, phase: 'delivering', exportAttempt: 1, ownerId: 'export:audit-navigation:1', retryAt: 0 };
+  env.auditStore.getExportLeaseState = async () => lease;
+  env.auditStore.getExportReceipt = async () => null;
+  assert.equal((await env.authority.requestExport(env.request)).code, 'EXPORT_ALREADY_ACTIVE',
+    'com a exclusividade presa a exportação está correndo');
+  lease = { active: false, revision: 2 };
+  env.calls.length = 0;
+  const retried = await env.authority.requestExport(env.request);
+  assert.equal(retried.ok, true, JSON.stringify(retried));
+  assert.ok(env.calls.some(call => call[0] === 'remove' && call[1] === env.tabId), 'a aba da tentativa falha é fechada');
+  assert.ok(env.calls.some(call => call[0] === 'create'), 'uma nova aba de exportação é aberta');
+});
+
+test('exportação bem-sucedida à espera da confirmação nunca é interrompida por um novo pedido', async () => {
+  const env = navigationFixture();
+  assert.equal((await env.authority.requestExport(env.request)).ok, true);
+  assert.equal((await env.authority.connect({ auditId: env.auditId, sender: env.sender })).ok, true);
+  env.auditStore.getExportLeaseState = async () => ({ active: false, revision: 2 });
+  env.calls.length = 0;
+  assert.equal((await env.authority.requestExport(env.request)).code, 'EXPORT_ALREADY_ACTIVE');
+  assert.equal(env.calls.some(call => call[0] === 'remove'), false);
+});

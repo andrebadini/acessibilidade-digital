@@ -139,9 +139,11 @@ test('o quadro de constatações recebe UM achado com todos os pontos e uma cita
   assert.ok(finding.occurrenceIds.includes('occ-tab-n-tab-2'));
   assert.ok(!finding.occurrenceIds.includes('occ-tab-n-tab-3'));
   assert.ok(finding.text.includes('Tab 1, botão “Buscar”') && finding.text.includes('Tab 2, campo de texto sem nome'));
-  // A citação fala uma vez da página, uma vez do item normativo e uma vez das evidências.
+  // A citação fala uma vez da página e uma vez do item normativo; IDs e impressões digitais das
+  // evidências ficam fora do texto (1.2.0) e seguem nos dados do quadro.
   assert.equal((finding.citation.match(/ABNT NBR 17225:2025/gu) ?? []).length, 1);
-  assert.equal((finding.citation.match(/Evidência:/gu) ?? []).length, 1);
+  assert.doesNotMatch(finding.citation, /Evidência|SHA-256/u);
+  assert.ok(finding.evidenceIds.length > 0);
   assert.match(finding.citation, /item 5\.13\.10 \(Componentes com nome acessível, requisito\)/u);
   assert.ok(finding.citation.includes(finding.text));
   assert.equal(finding.evaluator, 'Fiscal Ana');
@@ -183,4 +185,15 @@ test('a seção diz em uma frase o que está sendo conferido', () => {
   assert.match(TAB_READING_QUESTION, /corresponde a este elemento.*o que ele é e o que faz/iu);
   // Sem jargão: nada de ARIA, seletor ou sigla de critério na pergunta da pessoa leiga.
   assert.doesNotMatch(TAB_READING_QUESTION, /aria|WCAG|role|seletor/iu);
+});
+
+test('a sugestão que já termina em ponto não ganha um segundo ponto depois das aspas', () => {
+  const row = (note) => ({
+    occurrenceId: 'o1', number: 1, announcement: 'mais detalhes, link', element: { name: 'mais detalhes', roleWord: 'link' },
+    decision: { answer: 'não conforme', note },
+  });
+  const ended = tabReadingFindingText([row('O anúncio deveria dizer o mesmo que o texto visível.')]);
+  assert.match(ended, /O que deveria dizer: “O anúncio deveria dizer o mesmo que o texto visível\.”$/u);
+  assert.doesNotMatch(ended, /\.”\./u);
+  assert.match(tabReadingFindingText([row('Mais detalhes sobre vacinação')]), /“Mais detalhes sobre vacinação”\.$/u);
 });

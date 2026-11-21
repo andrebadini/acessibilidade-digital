@@ -20,6 +20,17 @@ const SHARED_QUEUES = new WeakMap();
 const launchKey = auditId => `audita:report-launch:v1:${auditId}`;
 const indexKey = tabId => `audita:report-launch-tab:v1:${tabId}`;
 const consumerKey = id => `audita:report-consumer:v1:${id}`;
+// Estado das ajudas de verificação (zoom anterior e folha de espaçamento) por aba auditada. Fica em
+// `storage.session`, e não só na memória do worker: o worker MV3 dorme depois de ~30 s sem eventos, e um
+// "voltar ao normal" pedido depois disso não sabia mais o zoom da pessoa nem que havia uma folha inserida.
+const pageAidKey = tabId => `audita:page-aid:v1:${tabId}`;
+function pageAidRecord(value, tabId) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const { documentId, priorZoom, spacing } = value;
+  if (typeof documentId !== 'string' || !documentId || typeof spacing !== 'boolean' ||
+    !(priorZoom === null || (Number.isFinite(priorZoom) && priorZoom >= 0 && priorZoom <= 10))) return null;
+  return { tabId, documentId, priorZoom, spacing };
+}
 
 function fail(code) { return Object.freeze({ ok: false, code }); }
 function safeId(value) { return Number.isSafeInteger(value) && value >= 0; }
@@ -163,8 +174,25 @@ export function createReportLaunchAuthority(raw) {
     return record?.auditId === auditId ? record : null;
   };
   const getConsumer = id => CAPABILITY.test(id ?? '') ? stored(input.sessionArea, consumerKey(id), consumerRecord) : Promise.resolve(null);
-  // Estado das ajudas de verificação por aba (zoom anterior e folha de espaçamento), só em memória.
-  const pageAidState = new Map();
+  // Pedidos de ajuda da mesma aba em fila: dois cliques seguidos não podem ler o zoom já alterado pelo primeiro.
+  const pageAidQueues = new Map();
+  async function readPageAid(tabId) {
+    try {
+      const envelope = await input.sessionArea.get(pageAidKey(tabId));
+      return pageAidRecord(envelope?.[pageAidKey(tabId)], tabId);
+    } catch { return null; }
+  }
+  async function writePageAid(state) {
+    await input.sessionArea.set({ [pageAidKey(state.tabId)]: {
+      documentId: state.documentId, priorZoom: state.priorZoom, spacing: state.spacing,
+    } });
+  }
+  async function forgetPageAid(tabId) {
+    if (typeof input.sessionArea.remove === 'function') {
+      try { await input.sessionArea.remove(pageAidKey(tabId)); return; } catch { /* cai na gravação neutra */ }
+    }
+    try { await input.sessionArea.set({ [pageAidKey(tabId)]: null }); } catch { /* best-effort */ }
+  }
 
   async function focusConnected(record, expectedAuditId) {
     const now = readEpoch(input.epochNow);
@@ -199,9 +227,22 @@ export function createReportLaunchAuthority(raw) {
       ? { version: 1, auditId, tabId: tab.id, windowId, path: PATH, documentId: null, state: 'allocated', issuedAt: now, expiresAt: now + TTL_MS }
       : { version: 2, auditId, tabId: tab.id, windowId, path: PATH, documentId: null, state: 'allocated', issuedAt: now, expiresAt: now + TTL_MS,
         sourceSessionCapabilityId: source.sourceSessionCapabilityId, sourceSessionState: source.sourceSessionState });
-    const persisted = await writeConfirmed(input.sessionArea, launchKey(auditId), allocated, launchRecord);
-    if (!persisted) { try { await input.chromeApi.tabs.remove(tab.id); } catch {} throw new Error('REPORT_OPEN_FAILED'); }
-    await input.sessionArea.set({ [indexKey(tab.id)]: auditId });
+    // Até a navegação para o relatório, a aba em branco só existe para este pedido: qualquer falha de
+    // armazenamento aqui a fecha, em vez de deixar uma aba "about:blank" órfã na janela da pessoa.
+    try {
+      const persisted = await writeConfirmed(input.sessionArea, launchKey(auditId), allocated, launchRecord);
+      if (!persisted) throw new Error('REPORT_OPEN_FAILED');
+      await input.sessionArea.set({ [indexKey(tab.id)]: auditId });
+    } catch (error) {
+      try {
+        const current = await getLaunch(auditId);
+        if (current?.tabId === tab.id && current.state === 'allocated') {
+          await writeConfirmed(input.sessionArea, launchKey(auditId), freeze({ ...current, state: 'revoked' }), launchRecord);
+        }
+      } catch { /* o armazenamento já falhou; a aba fecha de qualquer forma */ }
+      try { await input.chromeApi.tabs.remove(tab.id); } catch {}
+      throw error;
+    }
     try { await tabCall(input.chromeApi.tabs, 'update', tab.id, { url: canonicalUrl(input.chromeApi, auditId), active: true }); }
     catch (error) {
       const current = await getLaunch(auditId);
@@ -467,7 +508,17 @@ export function createReportLaunchAuthority(raw) {
     }
     // O documento provado pela sessão de origem: se a aba navegou, a folha não cai em outra página.
     const target = { tabId: source.tabId, documentIds: [source.documentId] };
-    const state = pageAidState.get(source.tabId) ?? { documentId: source.documentId, priorZoom: null, spacing: false };
+    const prior = pageAidQueues.get(source.tabId) ?? Promise.resolve();
+    const run = prior.then(() => applyPageAidLocked({ source, aid, target, tabs, scripting }));
+    const tail = run.then(() => undefined, () => undefined);
+    pageAidQueues.set(source.tabId, tail);
+    try { return await run; } finally { if (pageAidQueues.get(source.tabId) === tail) pageAidQueues.delete(source.tabId); }
+  }
+
+  async function applyPageAidLocked({ source, aid, target, tabs, scripting }) {
+    const stored = await readPageAid(source.tabId);
+    const state = stored ?? { tabId: source.tabId, documentId: source.documentId, priorZoom: null, spacing: false };
+    // Documento novo (a aba navegou): a folha antiga morreu com ele e o zoom por aba volta ao padrão na navegação.
     if (state.documentId !== source.documentId) { state.documentId = source.documentId; state.priorZoom = null; state.spacing = false; }
     try {
       await focusSource(source);
@@ -476,6 +527,9 @@ export function createReportLaunchAuthority(raw) {
           try { state.priorZoom = await tabs.getZoom(source.tabId); } catch { state.priorZoom = 0; }
         }
         if (state.priorZoom === null) state.priorZoom = 0;
+        // Gravado antes de mexer no zoom: se o worker dormir logo depois, o "voltar ao normal" ainda sabe
+        // para onde voltar.
+        await writePageAid(state);
         await tabs.setZoomSettings(source.tabId, { mode: 'automatic', scope: 'per-tab' });
         let factor = 2;
         if (aid === 'reflow-320') {
@@ -485,13 +539,14 @@ export function createReportLaunchAuthority(raw) {
           factor = Math.min(5, Math.max(1, width / 320));
         }
         await tabs.setZoom(source.tabId, factor);
-        pageAidState.set(source.tabId, state);
         return freeze({ ok: true, aid, state: 'applied', zoomPercent: Math.round(factor * 100) });
       }
       if (aid === 'text-spacing') {
-        if (!state.spacing) await scripting.insertCSS({ target, css: TEXT_SPACING_CSS, origin: 'USER' });
-        state.spacing = true;
-        pageAidState.set(source.tabId, state);
+        if (!state.spacing) {
+          state.spacing = true;
+          await writePageAid(state);
+          await scripting.insertCSS({ target, css: TEXT_SPACING_CSS, origin: 'USER' });
+        }
         return freeze({ ok: true, aid, state: 'applied', zoomPercent: null });
       }
       if (state.spacing) {
@@ -499,7 +554,7 @@ export function createReportLaunchAuthority(raw) {
       }
       // Só mexe no zoom se uma ajuda o alterou, e devolve exatamente o fator que a pessoa usava.
       if (state.priorZoom !== null) await tabs.setZoom(source.tabId, state.priorZoom);
-      pageAidState.delete(source.tabId);
+      await forgetPageAid(source.tabId);
       return freeze({ ok: true, aid, state: 'reset', zoomPercent: null });
     } catch { return fail('PAGE_AID_FAILED'); }
   }

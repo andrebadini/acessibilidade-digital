@@ -154,14 +154,50 @@ function isRevisionOf(existing, candidate) {
   }) && candidate.itemId === existing.itemId && candidate.mode === existing.mode;
 }
 
-/** Resultado do item depois da revisão humana. Compartilhado com a validação do modelo. */
-export function deriveReviewedItemOutcome(originalOutcome, occurrences, decisions) {
+function occurrenceRuleId(occurrence) {
+  if (typeof occurrence?.ruleId === 'string') return occurrence.ruleId;
+  return typeof occurrence?.source?.ruleId === 'string' ? occurrence.source.ruleId : null;
+}
+
+/**
+ * A revisão humana só fecha o item quando responde por TUDO o que ficou em aberto: nenhuma regra do item
+ * deixou de rodar ('untested'), toda regra inconclusiva tem ao menos uma ocorrência respondida e nenhuma
+ * página do lote ficou sem auditoria. Sem isso, "conforme" nas perguntas feitas não cobre o item inteiro.
+ */
+function reviewCoversItem(occurrences, context) {
+  if (context.coverageComplete === false) return false;
+  const answeredRuleIds = new Set(occurrences.map(occurrenceRuleId).filter(Boolean));
+  return context.linkedRules.every(rule => rule.outcome !== 'untested' &&
+    (rule.outcome !== 'cantTell' || answeredRuleIds.has(rule.ruleId)));
+}
+
+/**
+ * Resultado do item depois da revisão humana. Compartilhado com a validação do modelo.
+ *
+ * `context` ({ linkedRules: [{ ruleId, outcome }], coverageComplete }) traz as regras do motor próprio
+ * vinculadas ao item e se todas as páginas foram auditadas. Sem `context`, vale a derivação usada até a
+ * 1.1.63 — a validação ainda a aceita para não invalidar auditorias guardadas.
+ */
+export function deriveReviewedItemOutcome(originalOutcome, occurrences, decisions, context = null) {
   if (originalOutcome === 'failed' || decisions.some(decision => decision.answer === 'não conforme')) return 'failed';
-  if (decisions.length === occurrences.length && decisions.length > 0) {
-    if (decisions.every(decision => decision.answer === 'não se aplica')) return 'inapplicable';
-    if (decisions.every(decision => ['conforme', 'não se aplica'].includes(decision.answer))) return 'passed';
+  if (decisions.length !== occurrences.length || decisions.length === 0) return 'cantTell';
+  if (!decisions.every(decision => ['conforme', 'não se aplica'].includes(decision.answer))) return 'cantTell';
+  if (context && !reviewCoversItem(occurrences, context)) return 'cantTell';
+  if (decisions.every(decision => decision.answer === 'não se aplica')) {
+    // "Não se aplica" nas perguntas não desfaz o que a verificação automática já constatou como atendido.
+    return context?.linkedRules.some(rule => rule.outcome === 'passed') ? 'passed' : 'inapplicable';
   }
-  return 'cantTell';
+  return 'passed';
+}
+
+/** Contexto da derivação a partir dos dados do modelo: regras vinculadas ao item e páginas auditadas. */
+export function reviewedItemContext(item, ruleOutcomeById, pages) {
+  const ruleIds = Array.isArray(item?.ruleResults) ? item.ruleResults.filter(id => typeof id === 'string') : [];
+  return {
+    linkedRules: ruleIds.map(ruleId => ({ ruleId, outcome: ruleOutcomeById.get(ruleId) ?? 'untested' })),
+    coverageComplete: !Array.isArray(pages) ||
+      !pages.some(page => page?.status === 'failed' || page?.status === 'cancelled'),
+  };
 }
 
 function freeze(value, seen = new WeakSet()) {
@@ -274,7 +310,7 @@ export function applyReviewDecisions(auditModel, decisions) {
     const mode = ownValue(rule, 'mode', 'O modo da regra');
     if (!MODES.includes(mode) && mode !== 'automated') throw new TypeError('A regra possui modo inválido.');
     if (sourceRuleById.has(ruleId)) throw new TypeError('O inventário de regras é duplicado ou ambíguo.');
-    sourceRuleById.set(ruleId, { mode });
+    sourceRuleById.set(ruleId, { mode, outcome: Object.hasOwn(rule, 'outcome') ? rule.outcome : undefined });
   }
   const occurrenceIds = new Set();
   const sourceOccurrenceById = new Map();
@@ -403,12 +439,15 @@ export function applyReviewDecisions(auditModel, decisions) {
     reviewableByItem.set(occurrence.itemId, list);
   }
 
+  const ruleOutcomeById = new Map([...sourceRuleById].map(([ruleId, rule]) => [ruleId, rule.outcome]));
+  const pages = Array.isArray(cloned.pages) ? cloned.pages : null;
   cloned.itemResults = cloned.itemResults.map(item => {
     const occurrences = reviewableByItem.get(item.id) || [];
     const itemDecisions = occurrences.map(occurrence => combinedByOccurrence.get(occurrence.occurrenceId)).filter(Boolean);
     if (itemDecisions.length === 0) return item;
     const originalOutcome = item.originalOutcome ?? item.outcome;
-    const reviewedOutcome = deriveReviewedItemOutcome(originalOutcome, occurrences, itemDecisions);
+    const reviewedOutcome = deriveReviewedItemOutcome(originalOutcome, occurrences, itemDecisions,
+      reviewedItemContext(item, ruleOutcomeById, pages));
     const evaluators = [...new Set(itemDecisions.map(decision => decision.evaluator))];
     const modes = [...new Set(itemDecisions.map(decision => decision.mode))];
     const latest = [...itemDecisions].sort((a, b) => a.decidedAt.localeCompare(b.decidedAt)).at(-1);

@@ -625,6 +625,21 @@ function pendingReservationRecord(reservation) {
   try { return PENDING_RESERVATION_RECORDS.get(reservation) ?? null; } catch { return null; }
 }
 
+/**
+ * Fecha a aba de impressão quando a página de exportação some (`pagehide`): aba fechada de fora, janela
+ * fechada ou navegação. Devolve a função que desfaz o registro, chamada no fim normal da impressão.
+ * `dependencies.pageLifecycle` permite o teste; na página real é a própria janela.
+ */
+function closeOnPageHide(dependencies, tabId) {
+  const target = dependencies.pageLifecycle ?? globalThis;
+  if (typeof target?.addEventListener !== 'function' || typeof target.removeEventListener !== 'function') return () => {};
+  const onPageHide = () => {
+    try { Promise.resolve(dependencies.tabAdapter.removeTab(tabId)).catch(() => {}); } catch { /* a página já está saindo */ }
+  };
+  try { target.addEventListener('pagehide', onPageHide); } catch { return () => {}; }
+  return () => { try { target.removeEventListener('pagehide', onPageHide); } catch { /* sem efeito */ } };
+}
+
 async function printFinalHtml(html, dependencies, timeoutMs, forceCompatible, blobLifecycle) {
   let bytes = null;
   let usedFallback = false;
@@ -635,6 +650,7 @@ async function printFinalHtml(html, dependencies, timeoutMs, forceCompatible, bl
   let cdp = null;
   let stage = 'blob';
   let locallyRevoked = false;
+  let releasePageHide = () => {};
   try {
     printUrl = dependencies.urlApi.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
     if (typeof printUrl !== 'string' || !printUrl.startsWith('blob:')) {
@@ -659,6 +675,10 @@ async function printFinalHtml(html, dependencies, timeoutMs, forceCompatible, bl
       },
     );
     tabId = snapshotTabId(tab);
+    // A aba de impressão é desta página: se a aba de exportação for fechada no meio da impressão, o
+    // `finally` abaixo nunca roda e a aba de impressão ficaria órfã. No `pagehide` o pedido de fechamento
+    // sai antes de a página morrer.
+    releasePageHide = closeOnPageHide(dependencies, tabId);
     stage = 'load';
     await boundary(dependencies.tabAdapter.waitForReady(tabId, { timeoutMs }), timeoutMs, 'A preparação da aba de impressão excedeu o tempo limite.');
     stage = 'cdp';
@@ -681,6 +701,7 @@ async function printFinalHtml(html, dependencies, timeoutMs, forceCompatible, bl
     if (error instanceof OwnershipTransferTimeoutError) cleanupLimited = true;
     issue = issueForPrintStage(stage, error);
   } finally {
+    releasePageHide();
     if (cdp) {
       try { await boundary(cdp.disconnect(), timeoutMs, 'A desconexão de impressão excedeu o tempo limite.'); } catch { cleanupLimited = true; }
     }

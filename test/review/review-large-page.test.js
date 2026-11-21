@@ -23,6 +23,11 @@ test('um pedido de relatório durante outra geração diz que há uma em andamen
   const context = {};
   runInNewContext(`${functionSource('describeExportFailure')}\nthis.describeExportFailure = describeExportFailure;`, context);
   assert.match(context.describeExportFailure('EXPORT_ALREADY_ACTIVE'), /Já há uma geração do relatório em andamento/u);
+  // A aba de exportação é criada em segundo plano e NÃO fecha sozinha: a frase diz onde ela está e o
+  // que a pessoa faz, sem prometer um fechamento que não acontece.
+  assert.doesNotMatch(context.describeExportFailure('EXPORT_ALREADY_ACTIVE'), /fecha sozinha/u);
+  assert.match(context.describeExportFailure('EXPORT_ALREADY_ACTIVE'), /“Gerando relatório” aberta em segundo plano/u);
+  assert.match(context.describeExportFailure('EXPORT_ALREADY_ACTIVE'), /feche essa aba e peça o relatório outra vez/u);
   assert.match(context.describeExportFailure('EXPORT_LEASE_DENIED'), /ainda está terminando/u);
   assert.equal(context.describeExportFailure('REPORT_OPERATION_FAILED'), 'Não foi possível gerar o relatório atualizado.');
   assert.equal(context.describeExportFailure(undefined), 'Não foi possível gerar o relatório atualizado.');

@@ -64,10 +64,22 @@ test('keeps the four-state panel mount neutral with the existing AA palette', as
   assert.match(html, /<main[^>]+id="panel-root"[^>]+tabindex="-1"/iu);
   assert.match(html, /<script[^>]+type="module"[^>]+src="panel\.js"/iu);
   assert.doesNotMatch(html, /<form\b|audit-status|persona/iu);
-  const palette = Object.fromEntries([...css.matchAll(/--([a-z-]+):\s*(#[0-9a-f]{6})/giu)].map(match => [match[1], match[2]]));
-  assert.ok(contrast(palette.ink, palette.surface) >= 4.5);
-  assert.ok(contrast('#ffffff', palette.action) >= 4.5);
-  assert.ok(contrast(palette.focus, palette.surface) >= 3);
+  // Desde a 1.2.0 a paleta vem dos tokens compartilhados (`src/ui/tokens.css`), com tema claro e escuro.
+  assert.match(css, /@import\s+["']\.\.\/ui\/tokens\.css["']/u);
+  const tokens = await read('src/ui/tokens.css');
+  const [light, dark] = tokens.split('@media (prefers-color-scheme: dark)');
+  assert.ok(dark, 'tokens sem tema escuro');
+  for (const theme of [light, dark.split('@media (prefers-reduced-motion')[0]]) {
+    const palette = Object.fromEntries([...theme.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-f]{6})/giu)].map(match => [match[1], match[2]]));
+    assert.ok(contrast(palette.ink, palette.surface) >= 4.5);
+    assert.ok(contrast(palette['ink-2'], palette.surface) >= 4.5);
+    assert.ok(contrast(palette['on-action'], palette.action) >= 4.5);
+    assert.ok(contrast(palette.focus, palette.surface) >= 3);
+    assert.ok(contrast(palette['line-strong'], palette.surface) >= 3);
+    for (const state of ['fail', 'warn', 'ok', 'info', 'neutral']) {
+      assert.ok(contrast(palette[state], palette[`${state}-bg`]) >= 4.5, `contraste do estado ${state}`);
+    }
+  }
 });
 
 function contrast(first, second) {

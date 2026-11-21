@@ -39,11 +39,9 @@ const knownOccurrence = Object.freeze({
   ruleId: 'axe.button-name', wcag: '4.1.2', abnt: '5.13.10', outcome: 'cantTell',
   selectors: Object.freeze(['button#missing-name', 'html > body > main > button']),
 });
-const canonicalReportTitle = 'Relatório de auditoria — Audita Acessibilidade';
+const canonicalReportTitle = 'Relatório de acessibilidade digital — Audita Acessibilidade';
 // A seção "Mapa do teclado" entrou antes de matriz e metodologia, então a posição da metodologia
 // deixou de ser fixa. Localizar pelo título mantém o roteiro válido quando outra seção é somada.
-const methodologySection = "([...document.querySelectorAll('[data-report-section]')]"
-  + ".find(node => /^Metodologia/u.test(node.querySelector('h2')?.textContent ?? '')))";
 const exportMime = Object.freeze({
   html: 'text/html;charset=utf-8', pdf: 'application/pdf',
   csv: 'text/csv;charset=utf-8', json: 'application/json;charset=utf-8',
@@ -563,7 +561,7 @@ for (const scenario of [
           cards:document.querySelectorAll('#review-list details.lay-card').length,
           target:Boolean(document.querySelector('[data-review-controls-target]')),
           evaluator:Boolean(document.querySelector('#review-evaluator')),
-          identity:/Revisão do modelo: [0-9]+/.test(${methodologySection}?.textContent??'')
+          identity:/^[0-9]+$/.test(document.querySelector('[data-report-model-revision]')?.getAttribute('data-report-model-revision')??'')
         }))()`);
         assert.ok(prerequisites.cards >= 2 && prerequisites.target && prerequisites.evaluator && prerequisites.identity,
           JSON.stringify(prerequisites));
@@ -582,8 +580,7 @@ for (const scenario of [
           next.querySelector('.lay-note textarea').value='Nota ainda não salva';
           window.__reviewPreserved={list:document.querySelector('#review-list'),evaluator:document.querySelector('#review-evaluator'),next,
             key:first.getAttribute('data-lay-card')};
-          const methodology=${methodologySection}.textContent;
-          const before=Number(methodology.match(/Revisão do modelo: ([0-9]+)/)[1]);
+          const before=Number(document.querySelector('[data-report-model-revision]').getAttribute('data-report-model-revision'));
           first.querySelector('[data-lay-answer="não conforme"]').click();
           first.querySelector('.lay-finding textarea').value='Barreira confirmada no teste local';
           first.querySelector('.lay-confirm-fail').click();
@@ -594,9 +591,8 @@ for (const scenario of [
         assert.match(savedStatus, /Resposta salva/u);
         const refreshed = await extension.evaluate(report, `(() => {
           const kept=window.__reviewPreserved;
-          const text=${methodologySection}.textContent;
           const answeredCard=[...kept.list.querySelectorAll('details.lay-card')].find(card=>card.getAttribute('data-lay-card')===kept.key);
-          return {revision:Number(text.match(/Revisão do modelo: ([0-9]+)/)[1]),
+          return {revision:Number(document.querySelector('[data-report-model-revision]').getAttribute('data-report-model-revision')),
             sameForms:document.querySelector('#review-list')===kept.list&&document.querySelector('#review-evaluator')===kept.evaluator,
             note:kept.next.querySelector('.lay-note textarea').value,evaluator:kept.evaluator.value,
             focus:kept.next.contains(document.activeElement),
@@ -604,8 +600,7 @@ for (const scenario of [
             answered:Boolean(answeredCard?.classList.contains('answered')),
             matrixRows:document.querySelectorAll('[data-report-matrix] tbody tr').length,
             history:document.querySelector('[data-review-history]')?.textContent??'',
-            board:document.querySelector('[data-findings-board]')?.textContent??'',
-            hash:text.match(/Integridade: ([a-f0-9]{64})/)[1]};
+            board:document.querySelector('[data-report-section="3"]')?.textContent??''};
         })()`);
         assert.ok(refreshed.revision > beforeReview);
         for (const key of ['sameForms', 'focus', 'open', 'answered']) assert.equal(refreshed[key], true, key);
@@ -613,14 +608,13 @@ for (const scenario of [
         assert.equal(refreshed.evaluator, 'Avaliadora QA');
         assert.equal(refreshed.matrixRows, 146);
         assert.ok(refreshed.history.includes('Avaliadora QA') && refreshed.history.includes('Barreira confirmada no teste local'));
-        assert.ok(refreshed.board.includes('Barreira confirmada no teste local'), 'a constatação chega ao quadro de constatações');
+        assert.ok(refreshed.board.includes('Barreira confirmada no teste local'), 'a constatação chega às constatações por item');
         const durable = await extension.evaluate(extension.harnessPage, `(async()=>{
           const store=(await import(chrome.runtime.getURL('/src/storage/audit-store.js'))).createAuditStore();
           const revision=await store.getReportRevision(${JSON.stringify(auditId)});
           return {revision:revision.modelRevision,hash:revision.modelHash};
         })()`, { awaitPromise: true });
         assert.equal(refreshed.revision, durable.revision);
-        assert.equal(refreshed.hash, durable.hash);
         await extension.captureJourney('report-after-live-review', report, { captureBeyondViewport: false });
         await exportFourFormats(extension, report, auditId, extension.downloadDirectory, {
           modelHash: durable.hash, modelRevision: durable.revision,
@@ -1375,7 +1369,9 @@ async function assertPanelSummaryAndDetail(extension, panel, mode, expectedImage
   assert.match(detail.normative.join(' '), /WCAG[^]{0,60}4\.1\.2/u);
   assert.match(detail.normative.join(' '), /ABNT NBR 17225: 5\.13\.10/u);
   assert.match(detail.accessibility, /Anúncio esperado:\s*\S/u);
-  assert.match(detail.technical, /Regra:\s*accessible-component-name/u);
+  // 1.2.0: motor, regra e versão saíram da tela (continuam no JSON); o bloco técnico traz seletor e trecho.
+  assert.doesNotMatch(detail.technical, /Regra:|Mecanismo:/u);
+  assert.match(detail.technical, /Seletor sanitizado/u);
   assert.match(detail.technical, /Trecho sanitizado/u);
   assert.match(detail.previewText, /Evidências/u);
   // A sessão da página atual é viva: o painel oferece o destaque no próprio documento observado, e não o
@@ -1406,16 +1402,16 @@ function reportSurfaceExpression() {
     const back=document.querySelector('#return-to-page');
     return {
       ready:Boolean(document.querySelector('button[data-report-export]')),
-      issues:document.querySelectorAll('[data-report-issue]').length,
-      wcag:text.includes('WCAG 2.2:'),abnt:text.includes('ABNT NBR 17225:'),
-      announcement:text.includes('Anúncio estimado:'),selector:text.includes('Seletor:'),
+      issues:document.querySelectorAll('[data-report-item-card]').length,
+      wcag:text.includes('WCAG '),abnt:text.includes('ABNT NBR 17225'),
+      announcement:text.includes('leitor de tela'),selector:Boolean(document.querySelector('.example__selector')),
       limitation:(document.body?.textContent??'').includes(${JSON.stringify(attachedCopyLimitation)}),
       passiveLimitation:(document.body?.textContent??'').includes(${JSON.stringify(passiveObservationLimitation)}),
       explanationVisible:Boolean(explanation&&!explanation.hidden&&/cópia temporária/iu.test(explanation.textContent??'')),
       returnHidden:Boolean(back?.hidden),returnDisabled:Boolean(back?.disabled),
       highlightControls:document.querySelectorAll('[data-report-highlight-control]').length,
       evidenceOnly:document.querySelectorAll('[data-report-live-action="evidence-only"]').length,
-      images:document.querySelectorAll('[data-report-evidence-preview] img.evidence-media, [data-report-evidence-preview] svg.evidence-media image').length,
+      images:document.querySelectorAll('[data-report-example] svg.evidence-media').length,
       forbiddenCount:${JSON.stringify([queryMarker, fragmentMarker, memoryMarker, ...privateFieldNames])}
         .filter(value=>html.includes(value)).length
     };
@@ -1457,7 +1453,7 @@ async function openLiveReport(extension, panel, auditId, minimumImages, identity
   // stall a large report. Inspect its complete surface once it has rendered.
   const ready = await step('READY', () => extension.waitForValue(report, `(() => ({
     ready:Boolean(document.querySelector('button[data-report-export]')),
-    issues:document.querySelectorAll('[data-report-issue]').length,
+    issues:document.querySelectorAll('[data-report-item-card]').length,
     status:document.querySelector('#review-status')?.textContent??''
   }))()`, value => value?.ready === true && value?.issues > 0 ||
     /não foi possível|não autorizad|não encontrad/iu.test(value?.status??''), {
@@ -1479,7 +1475,9 @@ async function openLiveReport(extension, panel, auditId, minimumImages, identity
   assert.equal(state.returnHidden, false);
   assert.equal(state.returnDisabled, false);
   assert.ok(state.highlightControls > 0, 'a sessão viva da página atual oferece destaque no relatório');
-  assert.ok(state.evidenceOnly > 0);
+  // Com o destaque ao vivo disponível, o aviso de "somente evidências" (1.2.0: um só, no topo das
+  // constatações) não aparece.
+  assert.equal(state.evidenceOnly, 0);
   assert.equal(state.images >= minimumImages, true);
   assert.equal(state.forbiddenCount, 0);
   return report;
@@ -1768,7 +1766,7 @@ async function exportFourFormats(extension, report, auditId, downloadDirectory, 
     assert.equal(technical.exportDeliveryIdentity.modelRevision, reviewedIdentity.modelRevision);
     assert.equal(technical.audit.reviewDecisions.length, 1);
     assert.equal(technical.audit.reviewDecisions[0].note, 'Barreira confirmada no teste local');
-    assert.match(html, /<details\b[^>]*\bdata-review-history(?:\s|=|>)/u);
+    assert.match(html, /<table\b[^>]*\bdata-review-history(?:\s|=|>)/u);
     assert.ok(html.includes('Avaliadora QA') && html.includes('Barreira confirmada no teste local'));
   }
   const occurrence = technical.audit?.occurrences?.find(candidate =>
@@ -1795,7 +1793,7 @@ async function exportFourFormats(extension, report, auditId, downloadDirectory, 
   const requiredHeaders = ['csv_schema_version', 'audit_id', 'source_rule_id', 'nbr_item_ref',
     'item_wcag_refs', 'source_wcag_refs', 'tested_wcag_refs', 'wcag_refs',
     'section_508_refs', 'consumer_basis_ref',
-    'export_delivery_identity_type', 'export_delivery_audit_id', 'export_delivery_model_hash',
+    'export_delivery_identity_type', 'export_delivery_audit_id',
     'review_answer', 'review_decided_at', 'reviewed_item_outcome', 'review_note'];
   assert.equal(requiredHeaders.every(header => headers.includes(header)), true);
   const record = rows.slice(1).map(values => Object.fromEntries(headers.map((header, index) => [header, values[index]])))
@@ -1808,7 +1806,7 @@ async function exportFourFormats(extension, report, auditId, downloadDirectory, 
     .map(value => ({ source_rule_id: value.source_rule_id, item_wcag_refs: value.item_wcag_refs,
       source_wcag_refs: value.source_wcag_refs, tested_wcag_refs: value.tested_wcag_refs, wcag_refs: value.wcag_refs,
       outcome: value.outcome, classification: value.classification }))));
-  assert.equal(record.csv_schema_version, 'audita-occurrences-v3');
+  assert.equal(record.csv_schema_version, 'audita-occurrences-v4');
   assert.equal(record.outcome, knownOccurrence.outcome);
   assert.equal(record.source_wcag_refs.split(';').includes(knownOccurrence.wcag), true);
   // N-3 da revisão da 1.1.49: estas quatro asserções existiam antes da migração, continuam verdadeiras no
@@ -1820,7 +1818,8 @@ async function exportFourFormats(extension, report, auditId, downloadDirectory, 
   assert.equal(record.audit_id, auditId);
   assert.equal(record.export_delivery_identity_type, 'ExportDeliveryIdentityV1');
   assert.equal(record.export_delivery_audit_id, auditId);
-  assert.match(record.export_delivery_model_hash, /^[a-f0-9]{64}$/u);
+  // 1.2.0: o CSV não traz impressões digitais; a identidade da entrega com o hash fica no JSON.
+  assert.equal(headers.some(header => /hash/u.test(header)), false);
 
   const pdf = artifacts.get('pdf').bytes;
   assert.equal(pdf.subarray(0, 5).toString('ascii'), '%PDF-');
@@ -1983,7 +1982,7 @@ test('passive current-page observes memory-only elements without navigation or i
   assert.deepEqual(observed.updates, []);
   await extension.click(panel, 'button[data-intent="OPEN_REPORT"]');
   const report = await extension.waitForReport({ auditId });
-  await extension.waitForValue(report, 'document.querySelectorAll("[data-report-issue]").length',
+  await extension.waitForValue(report, 'document.querySelectorAll("[data-report-item-card]").length',
     value => value > 0, { timeoutMs: 30_000 });
   const reportText = await extension.evaluate(report, 'document.body.textContent');
   assert.match(reportText, /ABNT/);

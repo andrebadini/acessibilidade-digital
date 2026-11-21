@@ -8,12 +8,21 @@
     <script type="module" src="index.js"></script>
   </head>
   <body>
-    <main>
+    <header class="product-header">
+      <svg class="brand-mark" aria-hidden="true" focusable="false" viewBox="0 0 32 32" width="28" height="28">
+        <rect class="brand-mark-tile" x="0" y="0" width="32" height="32" rx="8"></rect>
+        <path class="brand-mark-glyph" d="M9 16.5l4.6 4.6L23 11.7" fill="none" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"></path>
+      </svg>
+      <p class="product-name">Audita Acessibilidade</p>
+    </header>
+    <main id="export-main" data-tone="working">
+      <span class="export-icon" aria-hidden="true"></span>
       <h1>Gerando relatório</h1>
       <p id="export-status" role="status" aria-live="polite">Preparando os arquivos locais.</p>
+      <ul id="export-formats" class="export-formats" aria-label="Arquivos pedidos" hidden></ul>
       <p id="export-details" hidden></p>
       <p id="export-close-row" hidden><button type="button" id="export-close">Fechar esta aba</button></p>
-      <p>Os artefatos locais são preparados na ordem HTML, PDF, CSV e JSON. Nesta beta, a auditoria permanece no armazenamento local depois da exportação. Para apagá-la, use “Excluir auditoria local” na página do relatório. Os arquivos já baixados não são apagados.</p>
+      <p class="export-note">Os arquivos são preparados na ordem HTML, PDF, CSV e JSON. Nesta beta, a auditoria permanece no armazenamento local depois da exportação; para apagá-la, use “Excluir auditoria local” na página do relatório. Os arquivos já baixados não são apagados.</p>
     </main>
   </body>
 </html>

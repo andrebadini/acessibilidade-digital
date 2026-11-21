@@ -183,7 +183,8 @@ export function tabReadingFindingText(rows, { pageLabel = null } = {}) {
   if (failing.length === 0) return '';
   const parts = failing.map((row, index) => {
     const suggestion = statementText(row.decision?.note);
-    const shouldSay = suggestion ? ` O que deveria dizer: “${suggestion}”.` : '';
+    // A frase da pessoa costuma terminar em ponto: sem este cuidado saía "… visível.”." no texto citado.
+    const shouldSay = suggestion ? ` O que deveria dizer: “${suggestion}”${/[.!?…]$/u.test(suggestion) ? '' : '.'}` : '';
     // Numa auditoria de várias páginas o ponto precisa dizer de qual página se fala; numa página só,
     // repetir o nome da página em cada ponto seria ruído.
     const where = typeof pageLabel === 'function' ? statementText(pageLabel(row)) : '';

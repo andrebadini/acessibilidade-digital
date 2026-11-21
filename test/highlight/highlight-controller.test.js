@@ -453,6 +453,8 @@ test('accepts autonomous invalidation only from the exact extension document, fr
 test('navigation and discard events retire owner and binding without injecting into the departed document', async () => {
   for (const reason of ['navigation', 'discarded', 'tab-removed']) {
     const fixture = await harness({
+      // Navegação de verdade: a aba já mostra outro documento quando o evento chega.
+      ...(reason === 'navigation' ? { probe: reloadedProbe('document-next') } : {}),
       inject(input) {
         if (input.command.op === 'clear') return { ok: false, reason: 'execution-failed' };
         return { ok: true, nonce: input.command.nonce, documentId: input.documentId, frameId: input.command.frameId };
@@ -747,4 +749,78 @@ test('rejects hostile relocation accessors before touching the store or the page
   assert.deepEqual(await fixture.controller.highlightReloaded(hostile), { ok: false, code: 'HIGHLIGHT_INPUT_INVALID' });
   assert.equal(getterCalls, 0);
   assert.equal(fixture.trace.length, mark);
+});
+
+test('worker reiniciado com destaque recolocado volta a desenhá-lo no documento recarregado e mantém as ligações', async () => {
+  let live = 'document-main';
+  let verifier = async input => ({
+    ok: true, tabId: 7, windowId: 9, documentId: input.target.documentId, frameId: input.target.frameId,
+  });
+  const fixture = await harness({
+    probe: tabId => reloadedProbe(live)(tabId),
+    liveVerify: input => verifier(input),
+  });
+  const input = request(fixture.snapshot.model.auditId, 'occ-focus-failed');
+  assert.equal((await fixture.controller.highlight(input)).ok, true);
+  live = 'document-next';
+  verifier = documentChanged;
+  await fixture.controller.invalidateTab(7, 'navigation');
+  assert.deepEqual(await fixture.controller.highlight(input), { ok: false, code: 'HIGHLIGHT_RELOADED_PAGE' });
+  assert.equal((await fixture.controller.highlightReloaded(input)).ok, true);
+  fixture.trace.length = 0;
+
+  const result = await fixture.controller.recover();
+  assert.equal(result.ok, true);
+  const owner = await fixture.realStore.getActiveOverlay(7);
+  assert.equal(owner?.state, 'active', 'o destaque aceito pela pessoa continua com dono');
+  const commands = fixture.trace.filter(entry => entry[0] === 'inject').map(entry => entry[1]);
+  assert.deepEqual(commands.map(entry => entry.command.op), ['install']);
+  assert.equal(commands[0].documentId, 'document-next');
+  assert.equal(commands[0].command.signedDocumentId, 'document-main');
+  assert.deepEqual(await fixture.controller.availability(input), { ok: true, bindingStatus: { state: 'available' } },
+    'as ligações da aba não podem ser apagadas pela recuperação');
+});
+
+test('worker reiniciado depois de outra recarga apaga o destaque recolocado de verdade, sem perder as ligações', async () => {
+  let live = 'document-main';
+  let verifier = async input => ({
+    ok: true, tabId: 7, windowId: 9, documentId: input.target.documentId, frameId: input.target.frameId,
+  });
+  const fixture = await harness({
+    probe: tabId => reloadedProbe(live)(tabId),
+    liveVerify: input => verifier(input),
+  });
+  const input = request(fixture.snapshot.model.auditId, 'occ-focus-failed');
+  assert.equal((await fixture.controller.highlight(input)).ok, true);
+  live = 'document-next';
+  verifier = documentChanged;
+  await fixture.controller.invalidateTab(7, 'navigation');
+  await fixture.controller.highlight(input);
+  assert.equal((await fixture.controller.highlightReloaded(input)).ok, true);
+  live = 'document-third';
+  fixture.trace.length = 0;
+
+  const result = await fixture.controller.recover();
+  assert.equal(result.ok, true);
+  assert.equal(await fixture.realStore.getActiveOverlay(7), null);
+  const commands = fixture.trace.filter(entry => entry[0] === 'inject').map(entry => entry[1]);
+  assert.deepEqual(commands.map(entry => [entry.command.op, entry.documentId]), [['clear', 'document-next']],
+    'o pedido de limpeza vai ao documento em que o contorno foi desenhado');
+  assert.deepEqual(await fixture.controller.availability(input), { ok: true, bindingStatus: { state: 'available' } });
+});
+
+test('troca de endereço sem troca de documento (pushState) apaga o contorno do documento que continua vivo', async () => {
+  const fixture = await harness();
+  const input = request(fixture.snapshot.model.auditId, 'occ-focus-failed');
+  assert.equal((await fixture.controller.highlight(input)).ok, true);
+  fixture.trace.length = 0;
+  assert.deepEqual(await fixture.controller.invalidateTab(7, 'navigation'), {
+    ok: true, state: 'invalidated', clearedAuditIds: [fixture.snapshot.model.auditId],
+  });
+  assert.equal(await fixture.realStore.getActiveOverlay(7), null);
+  assert.deepEqual(
+    fixture.trace.filter(entry => entry[0] === 'inject').map(entry => [entry[1].command.op, entry[1].documentId]),
+    [['clear', 'document-main']],
+    'o contorno não pode ficar desenhado num documento que continua aberto',
+  );
 });

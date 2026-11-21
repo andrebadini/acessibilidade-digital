@@ -35,7 +35,9 @@ const EXPORT_DELIVERY_KEY_PREFIX = '__audit_export_delivery__:';
 const EXPORT_RECEIPT_KEY_PREFIX = '__audit_export_receipt__:';
 const RETENTION_CLEANUP_CURSOR_KEY = '__audit_retention_cleanup__';
 const DEFAULT_EXPORT_LEASE_TTL_MS = 2 * 60 * 1000;
-const MAX_EXPORT_LEASE_TTL_MS = 10 * 60 * 1000;
+// A página de exportação pede 20 minutos (quatro diálogos "Perguntar onde salvar" de até 3 minutos cada,
+// mais a impressão do PDF); um teto menor recusava toda exportação.
+const MAX_EXPORT_LEASE_TTL_MS = 20 * 60 * 1000;
 const EXPORT_CLEANUP_MESSAGE = 'Um arquivo obsoleto da exportação não pôde ser removido com confirmação; tente gerar o relatório novamente.';
 const EXPORT_FORMATS = new Set(EXPORT_FORMATS_V1);
 const EXPORT_MIME_V1 = Object.freeze({
@@ -2030,6 +2032,11 @@ export function createAuditStore(options = {}) {
           if (database === db) database = null;
           opening = null;
         };
+        // O navegador também fecha a conexão por conta própria (dados do site apagados, erro de disco).
+        // Sem esquecê-la, toda leitura e gravação seguinte falhava até o worker ou a página reiniciar.
+        db.onclose = () => {
+          if (database === db) database = null;
+        };
         resolve(db);
       };
     });
@@ -2099,6 +2106,7 @@ export function createAuditStore(options = {}) {
     const request = deletionRequestV1(value);
     if (!request) return deniedDeletion();
     const { auditId, now } = request;
+    forgetCachedAudit(auditId);
     return deletionTransaction([STORE_NAME, RETENTION_STORE_NAME, DELETION_STORE_NAME], 'readwrite', context => {
       const audits = context.store(STORE_NAME);
       const retention = context.store(RETENTION_STORE_NAME);
@@ -2224,6 +2232,27 @@ export function createAuditStore(options = {}) {
     return value?.auditId === key && typeof hash === 'string' && /^[a-f0-9]{64}$/u.test(hash) && Number.isSafeInteger(revision)
       ? `${revision}:${value.schemaVersion}:${hash}` : null;
   };
+  // Releitura verificada (`getReportRevision`): o hash completo do modelo e das evidências custa ~100 ms
+  // numa página média, e logo depois do commit terminal a mesma revisão era relida e re-hasheada duas
+  // vezes seguidas (confirmação do commit e classificação da tentativa de pixels), mais uma a cada abertura
+  // do relatório. Com a mesma impressão digital (revisão, esquema e hash canônico) — e toda gravação de
+  // modelo incrementa a revisão —, o modelo já verificado por esta instância é reaproveitado. Poucas
+  // entradas: só as auditorias em uso agora.
+  const verifiedReports = new Map();
+  const VERIFIED_REPORT_CAPACITY = 4;
+  const rememberVerifiedReport = (key, model, revision) => {
+    const fingerprint = auditFingerprint(key, model, revision);
+    verifiedReports.delete(key);
+    if (fingerprint === null || !isCanonicalAuditModel(model)) return;
+    verifiedReports.set(key, { fingerprint, model });
+    while (verifiedReports.size > VERIFIED_REPORT_CAPACITY) verifiedReports.delete(verifiedReports.keys().next().value);
+  };
+  // Auditoria a caminho da exclusão: nenhuma cópia em memória desta instância sobrevive a ela.
+  const forgetCachedAudit = key => {
+    canonicalAudits.delete(key);
+    verifiedReports.delete(key);
+    validatedAudits.delete(key);
+  };
   const rememberCanonicalAudit = (key, model, revision) => {
     const fingerprint = auditFingerprint(key, model, revision);
     if (fingerprint === null || !isCanonicalAuditModel(model)) { canonicalAudits.delete(key); return; }
@@ -2300,11 +2329,14 @@ export function createAuditStore(options = {}) {
       transaction.oncomplete = () => {
         if (conflict) finish(reject, new AuditRevisionConflictError());
         else if (!written) finish(reject, new AuditStorageUnavailableError());
-        else finish(resolve, Object.freeze({
-          revision: 1,
-          modelHash: terminal.model.integrity.canonicalModelHash,
-          capability: mintAuditSnapshot(owner, terminal.key, modelClone, 1).capability,
-        }));
+        else {
+          rememberVerifiedReport(terminal.key, terminal.model, 1);
+          finish(resolve, Object.freeze({
+            revision: 1,
+            modelHash: terminal.model.integrity.canonicalModelHash,
+            capability: mintAuditSnapshot(owner, terminal.key, modelClone, 1).capability,
+          }));
+        }
       };
       transaction.onerror = () => finish(reject, new AuditStorageUnavailableError());
       transaction.onabort = () => finish(reject, new AuditStorageUnavailableError());
@@ -2322,11 +2354,16 @@ export function createAuditStore(options = {}) {
       const rawRevision = values.get(revisionKey(key));
       const rawCompanion = values.get(checkpointKey(key));
       if (rawModel === undefined && rawRevision === undefined && rawCompanion === undefined) return null;
-      const model = await verifyAuditIntegritySnapshot(rawModel);
       const revision = storedRevision(rawRevision);
+      const fingerprint = auditFingerprint(key, rawModel, revision);
+      const cached = verifiedReports.get(key);
+      const model = fingerprint !== null && cached?.fingerprint === fingerprint
+        ? cached.model
+        : await verifyAuditIntegritySnapshot(rawModel);
       if (model.auditId !== key || revision < 1 || !['complete', 'partial', 'failed', 'cancelled'].includes(model.session.status) ||
         !/^[a-f0-9]{64}$/u.test(model.integrity.canonicalModelHash)) throw new Error();
       const terminalCheckpoint = parseCheckpointCompanion(rawCompanion, key, model);
+      if (cached?.model !== model) rememberVerifiedReport(key, model, revision);
       return freezeStored({
         version: 1, auditId: key, modelRevision: revision,
         modelHash: model.integrity.canonicalModelHash,
@@ -3146,6 +3183,7 @@ export function createAuditStore(options = {}) {
 
   const deleteAudit = async (id, snapshotCapability, deleteOptions) => {
     const key = validId(id);
+    forgetCachedAudit(key);
     const instant = canonicalRetentionInstant(deleteOptions?.now);
     const expected = capabilityRevision(snapshotCapability, owner, key);
     const db = await open();

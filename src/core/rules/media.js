@@ -250,10 +250,17 @@ function mediaReview(snapshot, ruleId) {
   });
 }
 
+const UNMEASURED_MOVEMENT = 'Observe a página por alguns segundos e verifique se há carrossel, letreiro, GIF animado ou vídeo em movimento por mais de 5 segundos; se houver, confirme que existe controle para pausar, parar ou ocultar.';
+
 function animationControl(snapshot) {
   return mediaResult(snapshot, ({ nodes }) => {
     const candidates = nodes.filter(node => !isHidden(node) && Array.isArray(node?.animations) && node.animations.length > 0);
-    if (candidates.length === 0) return result('inapplicable', 'Não há animação CSS observada.');
+    // A coleta só enxerga animações CSS e da Web Animations API em curso no instante da coleta.
+    // Carrossel movido por script, GIF animado e vídeo de fundo não aparecem aqui, e o item 5.15.1
+    // trata de todo conteúdo em movimento: não ver animação CSS não aprova nem dispensa o item.
+    if (candidates.length === 0) return result('cantTell', 'Nenhuma animação CSS foi observada; movimento feito por script, GIF animado ou vídeo não é medido automaticamente.', [], [
+      UNMEASURED_MOVEMENT
+    ]);
     const failures = [];
     let incomplete = false;
     for (const node of candidates) {
@@ -290,7 +297,9 @@ function animationControl(snapshot) {
     if (incomplete) return result('cantTell', 'Duração, repetição ou essencialidade da animação não foi determinada.', [], [
       'Colete duração, repetição, controle disponível e essencialidade de cada animação.'
     ]);
-    return result('passed', 'As animações observadas são breves, essenciais ou controláveis.');
+    return result('cantTell', 'As animações CSS observadas são breves, essenciais ou controláveis; movimento feito por script, GIF animado ou vídeo não é medido automaticamente.', [], [
+      UNMEASURED_MOVEMENT
+    ]);
   });
 }
 
@@ -299,7 +308,11 @@ function interactionAnimation(snapshot) {
     if (probeCoverageCantTell(document, 'motion')) return result('cantTell', 'A cobertura da preferência de movimento reduzido está incompleta.');
     const candidates = nodes.filter(node => !isHidden(node) && Array.isArray(node?.animations) &&
       node.animations.some(animation => animation?.triggeredByInteraction === true));
-    if (candidates.length === 0) return result('inapplicable', 'Não há animação acionada por interação observada.');
+    // A coleta não aciona interações (clique, rolagem, foco) para provocar animações. Não ver
+    // nenhuma não prova que não existam: a conclusão fica para a revisão, nunca "não aplicável".
+    if (candidates.length === 0) return result('cantTell', 'Nenhuma animação acionada por interação foi observada, mas a coleta não aciona interações para provocá-las.', [], [
+      'Interaja com a página (rolagem, cliques, foco) e verifique se surgem animações de movimento; se surgirem, confirme que podem ser desligadas pela preferência de movimento reduzido.'
+    ]);
     const failures = [];
     const review = [];
     for (const node of candidates) {
@@ -349,7 +362,11 @@ function flashing(snapshot, enhanced) {
 function updatingContent(snapshot) {
   return mediaResult(snapshot, ({ nodes }) => {
     const candidates = nodes.filter(node => !isHidden(node) && node?.updatingContent?.startsAutomatically === true);
-    if (candidates.length === 0) return result('inapplicable', 'Não há conteúdo atualizado automaticamente observado.');
+    // Nenhuma sonda observa conteúdo que se atualiza sozinho (carrossel, letreiro, placar) ao longo do
+    // tempo. A ausência de observação não é ausência de conteúdo: fica em revisão, nunca "não aplicável".
+    if (candidates.length === 0) return result('cantTell', 'Nenhum conteúdo atualizado automaticamente foi registrado, mas a coleta não acompanha a página ao longo do tempo.', [], [
+      'Observe a página por alguns segundos e verifique se há conteúdo que se move, rola ou se atualiza sozinho por mais de 5 segundos; se houver, confirme que existe controle para pausar, parar ou ocultar.'
+    ]);
     const failures = [];
     let incomplete = false;
     for (const node of candidates) {

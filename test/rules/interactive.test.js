@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 
 import { runRules } from '../../src/core/rules/run-rules.js';
 import { INTERACTIVE_RULES } from '../../src/core/rules/interactive.js';
+import { canonicalCoreRemediation, validateCoreRuleTargetInventory } from '../../src/core/report/remediation-policy.js';
+
+// O relatório só aceita alvos com remediação registrada para a regra e o resultado (o modelo do
+// relatório troca a mensagem da regra pela do catálogo antes de validar).
+function acceptedByReport(ruleId, result) {
+  return validateCoreRuleTargetInventory(ruleId, result.outcome,
+    result.targets.map(({ selectorHint, ...target }) => ({ ...target, message: canonicalCoreRemediation(ruleId, target.data) })));
+}
 
 function record(nodeId, tagName, overrides = {}) {
   return {
@@ -130,7 +138,10 @@ test('AX-only components still receive name and custom semantics checks', async 
   const value = snapshot([record('control', 'x-control', { axRole: 'button', accessibleName: '', visibleText: 'Salvar' })]);
   assert.equal((await evaluate('accessible-component-name', value)).outcome, 'failed');
   assert.equal((await evaluate('visible-label-in-name', value)).outcome, 'failed');
-  assert.equal((await evaluate('custom-component-semantics', value)).outcome, 'passed');
+  // Papel válido não prova estados, propriedades e valores (5.13.12): fica em revisão, sem alvo.
+  const semantics = await evaluate('custom-component-semantics', value);
+  assert.equal(semantics.outcome, 'cantTell');
+  assert.deepEqual(semantics.targets, []);
 });
 
 test('invalid native role replacements and roleless interactions remain failures', async () => {
@@ -293,7 +304,7 @@ test('accessible component name reports all unnamed components and missing input
   assert.equal((await evaluate('accessible-component-name', snapshot([missingName]))).outcome, 'cantTell');
 });
 
-test('duplicate or broken aria-labelledby IDREF fails the affected component without leaking label text', async () => {
+test('duplicate or broken aria-labelledby IDREF is reviewed when a name was still computed, without leaking label text', async () => {
   const failed = await evaluate('accessible-component-name', snapshot([
     record('label-1', 'span', { attributes: { id: 'duplicate' }, text: 'Conta corrente' }),
     record('label-2', 'span', { attributes: { id: 'duplicate' }, text: 'Saldo sigiloso' }),
@@ -305,12 +316,22 @@ test('duplicate or broken aria-labelledby IDREF fails the affected component wit
     })
   ]));
 
-  assert.equal(failed.outcome, 'failed');
+  // Os dois componentes TÊM nome acessível calculado ('Conta', 'Outra'): o item 5.13.10 pede nome, e
+  // se o nome calculado é o pretendido só a revisão humana confirma.
+  assert.equal(failed.outcome, 'cantTell');
   assert.deepEqual(failed.targets.map(target => target.nodeId), ['ambiguous', 'missing']);
   assert.deepEqual(failed.targets.map(target => target.data.reason), [
     'ambiguous-idref', 'missing-idref'
   ]);
   assert.doesNotMatch(JSON.stringify(failed.targets), /Saldo sigiloso|Conta corrente/);
+  assert.ok(acceptedByReport('accessible-component-name', failed));
+
+  // Sem nome calculado, a referência quebrada continua sendo a causa da falha.
+  const unnamed = await evaluate('accessible-component-name', snapshot([
+    record('missing', 'button', { attributes: { 'aria-labelledby': 'absent' }, role: 'button', accessibleName: '' })
+  ]));
+  assert.equal(unnamed.outcome, 'failed');
+  assert.equal(unnamed.targets[0].data.reason, 'missing-idref');
 });
 
 test('visible label in name uses conservative Unicode, case and whitespace normalization and returns every failure', async () => {
@@ -352,9 +373,13 @@ test('accessible component name preserves all 257 failed targets in document ord
 });
 
 test('native element review and custom semantics distinguish observable native and custom controls', async () => {
-  assert.equal((await evaluate('native-elements', snapshot([
+  // Só componentes com semântica são reconhecidos; um div com clique e sem papel não aparece, então a
+  // ausência de componentes customizados reconhecidos não aprova o item 5.13.11.
+  const nativeOnly = await evaluate('native-elements', snapshot([
     record('native', 'button', { role: 'button', interaction: 'button' })
-  ]))).outcome, 'passed');
+  ]));
+  assert.equal(nativeOnly.outcome, 'cantTell');
+  assert.deepEqual(nativeOnly.targets, []);
   assert.equal((await evaluate('native-elements', snapshot([
     record('custom', 'x-save', { role: 'button', interaction: 'button', customElement: true })
   ]))).outcome, 'cantTell');
@@ -368,14 +393,14 @@ test('native element review and custom semantics distinguish observable native a
   assert.deepEqual(failed.targets.map(target => target.nodeId), ['bad']);
   assert.equal((await evaluate('custom-component-semantics', snapshot([
     record('good', 'x-link', { interaction: 'link', customElement: true, role: 'link', accessibleName: 'Conta' })
-  ]))).outcome, 'passed');
+  ]))).outcome, 'cantTell');
   assert.equal((await evaluate('custom-component-semantics', snapshot([
     record('aria-button', 'div', { role: 'button', accessibleName: 'Abrir' })
   ]))).outcome, 'cantTell');
   assert.equal((await evaluate('custom-component-semantics', snapshot())).outcome, 'inapplicable');
 });
 
-test('invalid aria reference on a custom component is mapped to its declared semantics rule', async () => {
+test('invalid aria reference on a custom component is a review under its declared semantics rule', async () => {
   const failed = await evaluate('custom-component-semantics', snapshot([
     record('custom', 'x-menu', {
       attributes: { 'aria-controls': 'missing-panel' },
@@ -386,9 +411,24 @@ test('invalid aria reference on a custom component is mapped to its declared sem
     })
   ]));
 
-  assert.equal(failed.outcome, 'failed');
+  // aria-controls para a lista que só existe quando o menu abre: a função do componente continua
+  // determinada; a relação quebrada é suspeita, não falha (ACT 6a7281).
+  assert.equal(failed.outcome, 'cantTell');
   assert.equal(failed.targets[0].data.attribute, 'aria-controls');
   assert.equal(failed.targets[0].data.reason, 'missing-idref');
+  assert.ok(acceptedByReport('custom-component-semantics', failed));
+});
+
+test('lista de papéis de reserva usa o primeiro papel concreto reconhecido', async () => {
+  const value = await evaluate('custom-component-semantics', snapshot([
+    record('switch', 'div', { attributes: { role: 'switch checkbox' }, axRole: 'switch', accessibleName: 'Modo escuro' })
+  ]));
+  assert.notEqual(value.outcome, 'failed');
+  const unknown = await evaluate('custom-component-semantics', snapshot([
+    record('made-up', 'div', { attributes: { role: 'inventado outro' }, axRole: 'button', accessibleName: 'X' })
+  ]));
+  assert.equal(unknown.outcome, 'failed');
+  assert.equal(unknown.targets[0].data.reason, 'unknown-role');
 });
 
 test('custom semantics rejects unknown, abstract, presentational and incompatible roles', async () => {
@@ -412,13 +452,55 @@ test('custom semantics rejects unknown, abstract, presentational and incompatibl
   assert.deepEqual(value.targets.map(target => target.nodeId), nodes.map(node => node.nodeId));
 });
 
-test('custom semantics passes compatible widget roles and reviews insufficient compatibility data', async () => {
-  assert.equal((await evaluate('custom-component-semantics', snapshot([
+test('custom semantics accepts compatible widget roles without approving unmeasured states', async () => {
+  const compatible = await evaluate('custom-component-semantics', snapshot([
     record('button', 'x-button', { customElement: true, interactive: true, role: 'button' }),
     record('checkbox', 'x-checkbox', { customElement: true, interactive: true, role: 'checkbox' })
-  ]))).outcome, 'passed');
+  ]));
+  assert.equal(compatible.outcome, 'cantTell');
+  assert.deepEqual(compatible.targets, []);
+  assert.match(compatible.summary, /estados, propriedades e valores/u);
 
   assert.equal((await evaluate('custom-component-semantics', snapshot([
     record('unknown-interactivity', 'x-button', { customElement: true, role: 'button' })
   ]))).outcome, 'cantTell');
+});
+
+// 1.2.0 — falsos positivos de componentes interativos.
+
+test('texto visível de caixa de combinação ou lista customizada é valor, não rótulo (2.5.3)', async () => {
+  const value = snapshot([
+    record('combo', 'div', { axRole: 'combobox', visibleText: 'São Paulo', accessibleName: 'Estado' }),
+    record('list', 'div', { axRole: 'listbox', visibleText: 'Azul Verde Vermelho', accessibleName: 'Cor preferida' }),
+    record('slider', 'div', { axRole: 'slider', visibleText: '40%', accessibleName: 'Volume' })
+  ]);
+  const result = await evaluate('visible-label-in-name', value);
+  assert.equal(result.outcome, 'inapplicable');
+  assert.deepEqual(result.targets, []);
+});
+
+test('aviso de nova guia na descrição acessível ou em inglês não é acusado como ausente', async () => {
+  const link = (nodeId, overrides) => record(nodeId, 'a', {
+    attributes: { href: '/x', target: '_blank' }, role: 'link', adjacentNewWindowWarning: false, ...overrides
+  });
+  const passed = await evaluate('new-window-link-warning', snapshot([
+    link('described', { accessibleName: 'Edital 2026', accessibleDescription: 'Abre em nova aba' }),
+    link('english', { accessibleName: 'Annual report (opens in a new tab)' }),
+    link('titled', { accessibleName: 'Mapa', accessibleDescription: 'Abre em uma nova janela' })
+  ]));
+  assert.equal(passed.outcome, 'passed');
+  const failed = await evaluate('new-window-link-warning', snapshot([
+    link('silent', { accessibleName: 'Edital 2026', accessibleDescription: 'Documento em PDF' })
+  ]));
+  assert.equal(failed.outcome, 'failed');
+  assert.deepEqual(failed.targets.map(item => item.nodeId), ['silent']);
+});
+
+test('id igual na página e num iframe não torna ambígua a referência aria-labelledby', async () => {
+  const result = await evaluate('accessible-component-name', snapshot([
+    record('rotulo', 'span', { attributes: { id: 'titulo' } }),
+    record('btn', 'button', { attributes: { 'aria-labelledby': 'titulo' }, role: 'button', accessibleName: 'Enviar' }),
+    record('rotulo-frame', 'span', { attributes: { id: 'titulo' }, frameId: 'f-1', framePath: ['n-9'] })
+  ]));
+  assert.equal(result.outcome, 'passed');
 });

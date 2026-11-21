@@ -1,4 +1,4 @@
-# Publicação na Chrome Web Store — 1.1.63
+# Publicação na Chrome Web Store — 1.2.0
 
 Roteiro de preparação e envio da Audita Acessibilidade. A publicação exige uma conta de desenvolvedor
 autenticada; o estado do console é a fonte para saber se o item está em rascunho, em revisão ou publicado.
@@ -21,7 +21,8 @@ Este documento não comprova um envio.
    fictício `store-assets/demo/vila-aurora.html` (domínio reservado `vila-aurora.example`), refeitas com
    `AUDITA_E2E_CHROME=<Chrome for Testing> node store-assets/render-screenshots.mjs`; cada uma tem uma faixa de
    título e a interface em escala 1:1, sem redimensionar. As capturas antigas (conferência de Tab e painel) foram
-   retiradas e não devem ser reenviadas.
+   retiradas e não devem ser reenviadas. A 1.2.0 muda a aparência do painel e do relatório (relatório curto, tema
+   escuro): as cinco capturas precisam ser refeitas com a interface nova antes do envio.
 
 Os requisitos oficiais de imagem estão em
 [Fornecer imagens](https://developer.chrome.com/docs/webstore/images). A imagem promocional é uma peça de marca,
@@ -29,17 +30,17 @@ não uma captura de tela nem evidência de execução do produto.
 
 ## Pacote e verificação
 
-O arquivo de envio é `release/audita-acessibilidade-1.1.63.zip`, com `manifest.json` na raiz e versão `1.1.63`.
+O arquivo de envio é `release/audita-acessibilidade-1.2.0.zip`, com `manifest.json` na raiz e versão `1.2.0`.
 O ZIP deve ser gerado somente depois da validação da implementação final. Confira o digest contra a nota
-`docs/releases/1.1.63.md`; não reutilize o digest de 1.1.62.
+`docs/releases/1.2.0.md`; não reutilize o digest de 1.1.63.
 
 Comandos de conferência local:
 
 ```sh
 AUDITA_VERIFY_SKIP_TESTS=1 npm run verify
 node --test test/release-assets.test.js test/release-package.test.js
-shasum -a 256 release/audita-acessibilidade-1.1.63.zip
-unzip -p release/audita-acessibilidade-1.1.63.zip manifest.json
+shasum -a 256 release/audita-acessibilidade-1.2.0.zip
+unzip -p release/audita-acessibilidade-1.2.0.zip manifest.json
 ```
 
 Os dois primeiros comandos verificam estrutura, política, assets e correspondência de bytes. Eles não
@@ -62,7 +63,7 @@ Copie os textos de `store-assets/STORE-LISTING.md` e confirme cada campo no cons
 | Visibilidade e regiões | Pública; todas as regiões, preservando a configuração do item existente |
 | Política de privacidade | URL HTTPS acima, com versão e conteúdo vigentes |
 | Suporte | `https://github.com/andrebadini/audita-acessibilidade-privacidade/issues` |
-| Instruções para o revisor | `store-assets/TEST-INSTRUCTIONS.md`, incluindo a revisão guiada, o quadro de constatações, o percurso de Tab com e sem áudio (voz local opcional) e exportações complementares |
+| Instruções para o revisor | `store-assets/TEST-INSTRUCTIONS.md`, incluindo a revisão guiada, o relatório curto com as constatações por item, o percurso de Tab com e sem áudio (voz local opcional) e exportações complementares |
 | Imagens | Ícone, `promo-small.png` e as cinco capturas `screenshot-1` a `screenshot-5` |
 
 A finalidade única inclui o relatório complementar de Tab: uma inspeção de acessibilidade independente, sem
