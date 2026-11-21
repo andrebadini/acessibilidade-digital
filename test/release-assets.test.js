@@ -125,7 +125,7 @@ test('o guia do usuário só manda clicar em rótulo que existe no produto', asy
   for (const label of [
     'Auditar a página atual', 'Outra URL', 'Lote de páginas', 'Evidência completa',
     'Somente elementos', 'Sem imagens', 'Destacar elemento', 'Mostrar sinais na página',
-    'Abrir relatório completo', 'Refazer auditoria', 'Imprimir resumo / salvar PDF',
+    'Abrir relatório completo', 'Refazer auditoria',
   ]) {
     assert.match(guide, new RegExp(label, 'iu'), `o guia precisa citar ${label}`);
     assert.ok(productUi.includes(label), `o rótulo ${label} citado no guia não existe no produto`);
@@ -151,7 +151,7 @@ test('ships beta test instructions for the complete current-page journey and dec
     'Evidência completa', 'Somente elementos', 'Sem imagens',
     'Auditar a página atual', 'Outra URL', 'Lote de páginas', 'Abrir relatório completo',
     'Destacar elemento', 'Mostrar sinais na página', 'Ver e destacar na página',
-    'Refazer auditoria', 'Gerar relatório atualizado', 'Imprimir resumo / salvar PDF',
+    'Refazer auditoria', 'Gerar relatório atualizado',
   ]) {
     assert.match(instructions, new RegExp(label, 'iu'), `o roteiro precisa citar ${label}`);
     assert.ok(productUi.includes(label), `o rótulo ${label} citado no roteiro não existe no produto`);
@@ -168,16 +168,17 @@ test('o roteiro da loja percorre a revisão guiada e o quadro de constatações 
     await read('src/review/review.js'),
     await read('src/review/report-view.js'),
     await read('src/core/report/lay-review.js'),
+    await read('src/core/report/lean-report.js'),
   ].map(buffer => buffer.toString('utf8')).join('\n');
   for (const label of [
     'Nome da pessoa avaliadora', 'Revisão guiada', 'Parte 1 — Requisitos', 'Como verificar', 'Mostrar na página',
     'Ampliar para 200%', 'Voltar ao normal', 'Não consegui verificar', 'Não existe nesta página', 'Rever resposta',
-    'Quadro de constatações', 'Copiar texto para citação',
+    'Constatações por item da ABNT', 'Copiar texto para citação',
   ]) {
     assert.match(instructions, new RegExp(label, 'u'), `o roteiro precisa citar ${label}`);
     assert.ok(productUi.includes(label), `o rótulo ${label} citado no roteiro não existe no produto`);
   }
-  for (const label of ['Revisão guiada', 'Mostrar na página', 'Ampliar para 200%', 'Rever resposta', 'Quadro de constatações']) {
+  for (const label of ['Revisão guiada', 'Mostrar na página', 'Ampliar para 200%', 'Rever resposta', 'Constatações por item da ABNT']) {
     assert.match(guide, new RegExp(label, 'u'), `o guia precisa citar ${label}`);
   }
 });
