@@ -67,15 +67,17 @@ main.report{max-width:1040px;margin:0 auto;padding:24px 16px 48px;display:grid;g
 .pill-row{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;align-items:center}
 .pill,.impact{display:inline-flex;align-items:center;gap:4px;min-height:24px;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:600;border:1px solid var(--line);background:var(--sunken);color:var(--ink);white-space:nowrap}
 .pill__icon{font-weight:700}
+.glyph{display:inline-block;width:1em;height:1em;vertical-align:-.125em}
+.kpi__icon .glyph,.bar-legend__key .glyph{display:block;width:.9em;height:.9em}
 .pill--failed{color:var(--fail);background:var(--fail-bg);border-color:var(--fail)}
 .pill--alerts{color:var(--warn);background:var(--warn-bg);border-color:var(--warn)}
 .pill--humanReview{color:var(--info);background:var(--info-bg);border-color:var(--info)}
 .pill--passed{color:var(--ok);background:var(--ok-bg);border-color:var(--ok)}
 .impact{background:var(--surface)}
 .impact--critical{color:var(--impact-critical);border-color:var(--impact-critical)}.impact--serious{color:var(--impact-serious);border-color:var(--impact-serious)}.impact--moderate{color:var(--impact-moderate);border-color:var(--impact-moderate)}.impact--minor{color:var(--impact-minor);border-color:var(--impact-minor)}
-.priority-list{margin:0;padding:0;list-style:none;counter-reset:priority;display:grid;gap:10px}
-.priority{counter-increment:priority;position:relative;padding:12px 16px 12px 56px;border:1px solid var(--line);border-radius:var(--radius-m);background:var(--surface)}
-.priority::before{content:counter(priority);position:absolute;left:14px;top:12px;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--brand);color:var(--surface);font-weight:700;font-size:14px}
+.priority-list{margin:0;padding:0;list-style:none;display:grid;gap:10px}
+.priority{position:relative;padding:12px 16px 12px 56px;border:1px solid var(--line);border-radius:var(--radius-m);background:var(--surface)}
+.priority__rank{position:absolute;left:14px;top:12px;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--brand);color:var(--surface);font-weight:700;font-size:14px}
 .priority__head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
 .priority__title{font-weight:700;font-size:16px;color:var(--ink)}
 .priority__head .pill-row{margin:0}
@@ -202,7 +204,7 @@ h4{break-after:avoid}
 .limitations h3{margin-top:10px}
 .limitations ul,.chart-note,.muted{font-size:9pt}
 .priority{padding:8px 12px 8px 44px;break-inside:avoid}
-.priority::before{left:10px;top:8px;width:24px;height:24px;font-size:9pt}
+.priority__rank{left:10px;top:8px;width:24px;height:24px;font-size:9pt}
 .priority__title{font-size:10.5pt}
 .priority__fix{font-size:9.5pt}
 .card-stack{gap:10px}
@@ -253,4 +255,4 @@ tr{break-inside:avoid}
 `;
 
 // Atualizado sempre que a folha muda (veja `scripts/report-css-hash.mjs`).
-export const REPORT_CSS_CSP_HASH = 'sha256-HQ2zQFjE8Sl5x6DUiq3BCiIxcoxlrJg0VM1enITbgf4=';
+export const REPORT_CSS_CSP_HASH = 'sha256-4NfUWSrAMswC+FaTkBHZXiwQDQ+F6Atkg1m99zpXL4w=';

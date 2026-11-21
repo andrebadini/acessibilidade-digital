@@ -723,9 +723,12 @@ button.metric {
   justify-items: start;
   gap: 2px;
   min-inline-size: 0;
-  padding: var(--space-3) var(--space-3) 10px;
+  padding: calc(var(--space-3) - 3px) var(--space-3) 10px;
   overflow: hidden;
   border: 1px solid var(--line);
+  /* A faixa de cor do tipo é a borda de cima, e não um ::before sobreposto: um pseudoelemento por cima
+     do cartão impede o axe de medir o contraste dos textos (pendência "pseudoContent"). */
+  border-block-start: 4px solid var(--metric-tone, var(--line-strong));
   border-radius: var(--radius-l);
   background: var(--raised);
   color: var(--ink);
@@ -734,18 +737,16 @@ button.metric {
   box-shadow: var(--shadow-1);
 }
 
-button.metric::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  block-size: 4px;
-  background: var(--metric-tone, var(--line-strong));
+button.metric:hover {
+  border-color: var(--line-strong);
+  border-block-start-color: var(--metric-tone, var(--line-strong));
+  background: var(--raised);
+  box-shadow: var(--shadow-2);
 }
-
-button.metric:hover { border-color: var(--line-strong); background: var(--raised); box-shadow: var(--shadow-2); }
 
 button.metric[aria-pressed="true"] {
   border-color: var(--ink);
+  border-block-start-color: var(--metric-tone, var(--ink));
   box-shadow: inset 0 0 0 1px var(--ink), var(--shadow-1);
 }
 
@@ -787,6 +788,9 @@ button.metric[aria-pressed="true"]::after {
 }
 
 .metric-failure .metric-icon { border-radius: var(--radius-s); }
+.metric-icon .glyph,
+.group-icon .glyph { display: block; inline-size: 14px; block-size: 14px; }
+.legend-swatch .glyph { display: block; inline-size: 10px; block-size: 10px; }
 .metric-alert .metric-icon { clip-path: polygon(50% 0, 100% 100%, 0 100%); padding-block-start: 6px; background: var(--metric-tone); color: var(--surface); font-size: 11px; }
 .metric-review .metric-icon { border-radius: 50%; }
 .metric-success .metric-icon { border-radius: 50%; }

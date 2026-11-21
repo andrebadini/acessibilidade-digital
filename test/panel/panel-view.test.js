@@ -80,6 +80,11 @@ class TestElement {
 class TestDocument {
   constructor() { this.activeElement = null; }
   createElement(tagName) { return new TestElement(tagName, this); }
+  createElementNS(namespace, tagName) {
+    const element = new TestElement(tagName, this);
+    element.namespaceURI = namespace;
+    return element;
+  }
 }
 
 function matchesSelector(node, selector) {
@@ -1532,8 +1537,10 @@ test('1.2.0: o resumo mostra a proporção entre os quatro tipos em barra e em l
   const summary = root.querySelector('[aria-label="Resumo dos resultados"]');
   const legend = summary.querySelector('[aria-label="Proporção entre as 3 verificações"]');
   assert.ok(legend, 'a legenda nomeia o total');
+  // ✕ e ✓ são desenhados em SVG (o axe não mede contraste de caractere de símbolo); ! e ? continuam texto.
   assert.deepEqual(legend.children.map(item => item.textContent),
-    ['✕1 falha (33%)', '!0 alertas (0%)', '?1 a confirmar (33%)', '✓1 positivo (33%)']);
+    ['1 falha (33%)', '!0 alertas (0%)', '?1 a confirmar (33%)', '1 positivo (33%)']);
+  assert.deepEqual(legend.children.map(item => item.children[0].dataset.symbol), ['✕', '!', '?', '✓']);
   const bar = summary.children.find(node => node.className === 'metric-distribution').children[0];
   assert.equal(bar.getAttribute('aria-hidden'), 'true', 'a barra é figura; o texto está na legenda');
   assert.deepEqual(bar.children.map(node => node.className.match(/seg-w-\d+/u)?.[0]), ['seg-w-33', 'seg-w-33', 'seg-w-33'],
@@ -1558,7 +1565,8 @@ test('1.2.0: itens ABNT com falha vêm primeiro e dizem o título do item, o pio
   const groups = root.querySelectorAll('details[data-abnt-group]');
   assert.deepEqual(groups.map(group => group.dataset.abntGroup), ['5.1.1', '5.1.4', '5.1.2']);
   assert.equal(groups[0].querySelector('summary').textContent,
-    '✕ABNT 5.1.1 · Indicador de foco visível · Falha · 1 verificação · 1 ocorrência');
+    'ABNT 5.1.1 · Indicador de foco visível · Falha · 1 verificação · 1 ocorrência');
+  assert.equal(groups[0].querySelector('summary').children[0].dataset.symbol, '✕');
   assert.equal(groups[1].dataset.worstClassification, 'manual-review');
 });
 
@@ -1570,4 +1578,22 @@ test('1.2.0: o detalhe técnico mostra seletor e trecho, sem motor, regra, vers�
   assert.match(technical, /Seletor sanitizado#hero img/u);
   assert.doesNotMatch(technical, /Mecanismo|Regra:|audita-core|1\.0\.0/u);
   assert.doesNotMatch(root.textContent, /hash|sha-?256/iu);
+});
+
+test('1.2.0: os ícones ✕ e ✓ dos indicadores são SVG decorativo, sem caractere de símbolo para o axe medir', () => {
+  const root = renderPanelView({ view: buildPanelView(fixture()), document: new TestDocument(), onIntent() {} });
+  const walk = node => [node, ...(node.children ?? []).flatMap(walk)];
+  const icons = walk(root).filter(node => node.className === 'metric-icon');
+  assert.deepEqual(icons.map(icon => icon.dataset.symbol), ['✕', '!', '?', '✓']);
+  for (const icon of icons) assert.equal(icon.getAttribute('aria-hidden'), 'true');
+  const drawn = icons.filter(icon => ['✕', '✓'].includes(icon.dataset.symbol));
+  for (const icon of drawn) {
+    assert.equal(icon.textContent, '', 'sem texto de símbolo no ícone desenhado');
+    const svg = icon.children[0];
+    assert.equal(svg.tagName.toLowerCase(), 'svg');
+    assert.equal(svg.namespaceURI, 'http://www.w3.org/2000/svg');
+    assert.equal(svg.getAttribute('focusable'), 'false');
+    assert.equal(svg.children[0].getAttribute('stroke'), 'currentColor', 'a cor vem do tema, pelo CSS');
+  }
+  assert.deepEqual(icons.filter(icon => !drawn.includes(icon)).map(icon => icon.textContent), ['!', '?']);
 });
