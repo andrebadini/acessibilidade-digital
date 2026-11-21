@@ -17,7 +17,7 @@ import { EVIDENCE_CROP_PAGE_ORIGIN_ARIA, evidenceMediaParts, integralCropSource,
 import { TAB_READING_QUESTION, TAB_READING_SECTION_TITLE } from './tab-reading-text.js';
 import { decodePngDataUrl } from '../evidence/png.js';
 import { ANSWER_LABELS, compareItemIds, describeEvidenceElement, formatLocalInstant } from './lay-review.js';
-import { consolidatedCitationParagraph, scoreboardSentence } from './findings-board.js';
+import { consolidatedCitationParagraph, GENERIC_AUTOMATIC_FINDING, scoreboardSentence } from './findings-board.js';
 import { readerMapPresentation } from './reader-map-presentation.js';
 import { KEYBOARD_MAP_INTRO, KEYBOARD_MAP_TAB_HELP, keyboardMapCountsText, keyboardMapPresentation } from './keyboard-map-presentation.js';
 import { HUMAN_REVIEW_EMPTY } from './human-review-presentation.js';
@@ -177,6 +177,13 @@ function firstSentence(value, max = 220) {
   const match = /^(.+?[.!?…])(\s|$)/u.exec(text);
   const sentence = match ? match[1] : text;
   return sentence.length > max ? `${sentence.slice(0, max - 1).trimEnd()}…` : sentence;
+}
+
+/** Separa a primeira frase do restante: ["O que acontece.", "O que fazer."]; sem segunda frase, ['', '']. */
+function splitLeadSentence(value) {
+  const text = String(value ?? '').replace(/\s+/gu, ' ').trim();
+  const match = /^(.+?[.!?…])\s+(\S.*)$/u.exec(text);
+  return match ? [match[1], match[2]] : ['', ''];
 }
 
 function clip(value, max) {
@@ -424,12 +431,22 @@ function buildCard({ itemId, result, checks }, evidenceById, boardByItem) {
   // mais útil do que a frase genérica ("Revise … no trecho indicado").
   const remediation = checks.map(check => check.issue.remediation).find(value => typeof value === 'string' && value.trim()) ?? null;
   const specificCorrection = !/^(Se a revisão confirmar um problema neste item: )?Revise “/u.test(guidance.correction);
+  // Orientação com mais de uma frase segue sempre a forma "o que acontece. O que fazer." (veja
+  // `remediation-policy.js`): a primeira frase é a observação e só o restante é a correção. Mostrar a
+  // primeira em "Como corrigir" repetia o problema no lugar da solução.
+  const [remediationLead, remediationAction] = splitLeadSentence(remediation);
+  const remediationFix = remediationAction || remediation;
   const correction = specificCorrection || !remediation ? guidance.correction
-    : outcome === 'failed' ? remediation : `Se a revisão confirmar o problema: ${remediation}`;
+    : outcome === 'failed' ? remediationFix : `Se a revisão confirmar o problema: ${remediationFix}`;
   const boardEntry = result === 'failed' ? boardByItem.get(itemId) ?? null : null;
   const boardTexts = [...new Set((boardEntry?.findings ?? []).map(finding => finding.text).filter(Boolean))];
   const justifications = [...new Set(occurrences.map(occurrence => occurrence.justification).filter(value => typeof value === 'string' && value))];
-  const foundSource = boardTexts.length ? boardTexts : justifications;
+  // A frase genérica do quadro ("a verificação automática registrou falha") não diz o que foi visto:
+  // quando ela é tudo o que há, vale a observação da própria regra e, depois, a justificativa.
+  const informativeBoardTexts = boardTexts.filter(text => text !== GENERIC_AUTOMATIC_FINDING);
+  const foundSource = informativeBoardTexts.length ? informativeBoardTexts
+    : remediationAction ? [remediationLead]
+      : justifications.length ? justifications : boardTexts;
   const found = foundSource.length
     ? clip(foundSource.slice(0, 2).map(value => firstSentence(value, 200)).join(' '), 320)
     : firstSentence(guidance.observed, 220);
@@ -460,7 +477,7 @@ function buildCard({ itemId, result, checks }, evidenceById, boardByItem) {
     found, comparisons,
     affected: firstSentence(guidance.impact, 260),
     fix: firstSentence(correction, 260),
-    check: remediation ? firstSentence(remediation, 220) : null,
+    check: remediation ? firstSentence(remediationFix, 220) : null,
     genericSignal: foundSource.length > 0 && foundSource.every(value => /conclusão dependente de revisão humana/u.test(value)),
     question: official ? (official.classification === 'recommendation'
       ? `A recomendação “${official.title}” está atendida nos elementos indicados?`

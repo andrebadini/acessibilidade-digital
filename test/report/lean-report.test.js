@@ -126,3 +126,25 @@ test('um positivo de item que também tem falha continua na lista, com a nota �
   assert.match(html, /href="#item-5-2-1">há também falha neste item/u);
   assert.equal((html.match(/data-report-also=/gu) ?? []).length, 1, 'o positivo sem falha no mesmo item fica sem nota');
 });
+
+test('orientação em duas frases: a primeira é o que foi encontrado e só o restante vai em “Como corrigir”', () => {
+  const issue = cardIssue(0, { itemId: '5.1.13', impact: 'critical' });
+  issue.remediation = 'Os links deste bloco só aparecem com o mouse, e o teclado (TAB) não chega até eles. '
+    + 'Torne o bloco focável para abrir o conteúdo, ou mostre o conteúdo também com o foco.';
+  const view = viewWith([issue]);
+  // O quadro só tem a frase genérica quando a regra não deixou descrição legível do que observou.
+  view.findingsBoard = {
+    scoreboard: { notMet: 1, met: 0, notApplicable: 0, pending: 0 },
+    groups: {
+      notMet: [{ itemId: '5.1.13', title: 'Acessibilidade por teclado parcial', method: 'verificação automática',
+        findings: [{ occurrenceId: 'occ-0-0', source: 'automatic', element: 'bloco',
+          text: 'A verificação automática registrou falha neste requisito.', citation: 'Texto para citação.' }] }],
+      met: [], notApplicable: [], pending: [],
+    },
+    recommendations: { failed: 0, passed: 0, inapplicable: 0, pending: 0 }, legalParagraph: '',
+  };
+  const [card] = projectLeanReport(view).findings;
+  assert.equal(card.found, 'Os links deste bloco só aparecem com o mouse, e o teclado (TAB) não chega até eles.');
+  assert.equal(card.fix, 'Torne o bloco focável para abrir o conteúdo, ou mostre o conteúdo também com o foco.');
+  assert.notEqual(card.found, card.fix);
+});

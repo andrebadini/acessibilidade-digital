@@ -50,8 +50,11 @@ function sentence(value) {
   return /[.!?…]$/u.test(text) ? text : `${text}.`;
 }
 
+/** Frase usada quando a regra não deixou uma descrição legível do que observou. */
+export const GENERIC_AUTOMATIC_FINDING = 'A verificação automática registrou falha neste requisito.';
+
 function automaticText(target) {
-  return sentence(layHint(target)) || 'A verificação automática registrou falha neste requisito.';
+  return sentence(layHint(target)) || GENERIC_AUTOMATIC_FINDING;
 }
 
 function lowerFirst(value) {
