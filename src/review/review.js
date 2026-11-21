@@ -506,7 +506,7 @@ async function requestExport({ deleteAfterCompleteExport = false, formats = unde
 // recusado com uma mensagem genérica, como se a geração tivesse falhado.
 function describeExportFailure(code) {
   if (code === 'EXPORT_ALREADY_ACTIVE') {
-    return 'Já há uma geração do relatório em andamento para esta auditoria. Aguarde os arquivos terminarem de baixar (a aba de exportação fecha sozinha) e tente de novo.';
+    return 'Já há uma geração do relatório em andamento para esta auditoria, numa aba “Gerando relatório” aberta em segundo plano. Aguarde esta tela dizer quais arquivos foram baixados e tente de novo. Se nada mudar em alguns minutos, feche essa aba e peça o relatório outra vez.';
   }
   if (code === 'EXPORT_LEASE_DENIED') return 'Outra exportação desta auditoria ainda está terminando. Tente de novo em alguns segundos.';
   return 'Não foi possível gerar o relatório atualizado.';
@@ -929,9 +929,14 @@ async function commitAnswers(card, plan, trigger) {
   }
   for (const key of [...layState.revising]) if (key.startsWith(`${card.key}|`)) layState.revising.delete(key);
   const fresh = refreshLayCard(card.key);
+  const answerWord = layAnswerWord(plan[0]?.answer, card);
   status.textContent = saved > 0
-    ? 'Resposta salva. O relatório e o quadro de constatações foram atualizados.'
+    ? `Resposta salva${answerWord ? ` (“${answerWord}”)` : ''}: ${cardTitle(card)}. O relatório e o quadro de constatações foram atualizados.`
     : 'Nada a salvar: essa resposta já estava registrada.';
+  if (saved > 0) {
+    confirmSaved(fresh);
+    announceSaved(status.textContent);
+  }
   if (completes) {
     if (fresh) fresh.open = false;
   } else if (fresh?.classList.contains('answered')) {
@@ -944,6 +949,28 @@ async function commitAnswers(card, plan, trigger) {
     fresh.querySelector('.lay-answer-form button, .lay-image-classifier button')?.focus();
   }
   return true;
+}
+
+// O rótulo que a pessoa clicou ("Sim", "Não"…), para a confirmação repetir a própria escolha dela.
+function layAnswerWord(answer, card) {
+  if (answer === 'não se aplica' && card?.elementLevel) return 'Não se aplica a este elemento';
+  return LAY_ANSWERS.find(option => option.answer === answer)?.label ?? null;
+}
+
+// Confirmação visível: o cartão respondido pisca uma vez no contorno verde (sem animação quando a pessoa
+// pede movimento reduzido — o CSS desliga) e a pílula já diz "respondido".
+function confirmSaved(node) {
+  if (!node || typeof node.setAttribute !== 'function') return;
+  node.setAttribute('data-lay-just-saved', '');
+  setTimeout(() => { try { node.removeAttribute('data-lay-just-saved'); } catch { /* nó já trocado */ } }, 2_000);
+}
+
+// A barra de estado não é região viva (a página tem uma só, a do relatório): a confirmação vai para lá,
+// para quem usa leitor de tela ouvir que a resposta foi gravada enquanto o foco segue para a próxima.
+function announceSaved(message) {
+  const root = typeof reportRoot === 'undefined' ? null : reportRoot;
+  const region = root?.querySelector?.('[role="status"][aria-live="polite"]');
+  if (region && typeof message === 'string') region.textContent = message;
 }
 
 function describeSaveFailure(error) {
@@ -1917,15 +1944,31 @@ function renderProgress(plan) {
   const progress = layReviewProgress(plan);
   const box = header.querySelector('[data-lay-progress]');
   box.replaceChildren();
+  // Primeiro o total, em número grande e com barra ("12 de 59 respondidas"); depois cada parte, menor.
+  const answered = progress.requirement.answered + progress.recommendation.answered;
+  const total = progress.requirement.total + progress.recommendation.total;
+  if (total) {
+    const headline = el('p', undefined, 'lay-progress__total');
+    headline.setAttribute('data-lay-progress-total', `${answered}/${total}`);
+    headline.append(el('span', String(answered), 'lay-progress__number'),
+      document.createTextNode(` de ${total} ${total === 1 ? 'pergunta respondida' : 'perguntas respondidas'}`));
+    const meter = document.createElement('progress');
+    meter.max = total;
+    meter.value = answered;
+    meter.setAttribute('aria-label', 'Perguntas respondidas na revisão guiada');
+    box.append(headline, meter);
+  }
   for (const [kind, label] of [['requirement', 'Requisitos (obrigatórios)'], ['recommendation', 'Recomendações (opcionais)']]) {
     const value = progress[kind];
     if (!value.total) continue;
-    const line = el('p', `${label}: ${value.answered} de ${value.total} perguntas respondidas`);
+    const line = el('p', undefined, 'lay-progress__part');
+    line.append(el('span', label), el('span', `${value.answered} de ${value.total}`));
     const meter = document.createElement('progress');
     meter.max = value.total;
     meter.value = value.answered;
     meter.setAttribute('aria-label', label);
-    box.append(line, meter);
+    line.append(meter);
+    box.append(line);
   }
 }
 
@@ -1969,9 +2012,8 @@ function renderPart(plan, part) {
   const container = el('section', undefined, `lay-part lay-part--${part}`);
   container.setAttribute('data-lay-part', part);
   if (!cards.length) return null;
-  container.append(el('h3', part === 'requirement'
-    ? 'Parte 1 — Requisitos (obrigatórios para a conformidade regular)'
-    : 'Parte 2 — Recomendações (opcionais; contam para a conformidade plena)'));
+  container.append(el('h3', part === 'requirement' ? 'Parte 1 — Requisitos (obrigatórios)' : 'Parte 2 — Recomendações (opcionais)'));
+  container.append(el('p', part === 'requirement' ? 'Contam para a conformidade regular.' : 'Contam só para a conformidade plena.', 'lay-meta'));
   const limit = layState.visible[part];
   let shown = 0;
   for (const group of LAY_GROUPS) {
@@ -2008,20 +2050,19 @@ function renderPart(plan, part) {
 function renderLayHeader() {
   const header = el('section', undefined, 'lay-header');
   header.append(el('h3', 'Revisão guiada, em linguagem simples'));
-  header.append(el('p', 'A extensão só conclui sozinha o que consegue medir. O restante depende do seu olhar. Aqui as perguntas são sobre o que você vê na página; suas respostas são traduzidas para os itens da ABNT NBR 17225:2025 e alimentam o quadro de constatações.'));
-  const howto = el('ol', undefined, 'lay-howto');
-  for (const step of [
-    'Informe seu nome no campo “Nome da pessoa avaliadora”, acima.',
-    'Comece pela Parte 1 (requisitos). Abra um cartão, leia a pergunta e use “Mostrar na página” para ver o elemento destacado.',
-    'Responda “Sim”, “Não”, “Não consegui verificar” ou “Não existe nesta página” (nos elementos, “Não se aplica a este elemento”). Na dúvida, “Não consegui verificar”: ela não aprova nem reprova.',
-    'Ao responder “Não”, descreva o que constatou. A frase vai para o quadro de constatações, pronta para citar.',
-    'Errou? Use “Rever resposta”. A resposta anterior fica guardada no histórico.',
-    'Na seção “Leitura por Tab”, mais abaixo, você confere ponto por ponto se o que o leitor de tela fala corresponde a cada elemento onde a tecla Tab para.',
-  ]) howto.append(el('li', step));
-  header.append(howto);
+  header.append(el('p', 'A extensão só conclui sozinha o que consegue medir. Estas perguntas são sobre o que você vê na página; cada resposta vira um item da ABNT NBR 17225:2025 no quadro de constatações.', 'lay-lead'));
+  // O progresso vem antes das instruções: é o que a pessoa procura ao voltar à página.
   const progress = el('div', undefined, 'lay-progress');
   progress.setAttribute('data-lay-progress', '');
   header.append(progress);
+  const howto = el('ol', undefined, 'lay-howto');
+  for (const step of [
+    'Informe seu nome no campo “Nome da pessoa avaliadora”, acima.',
+    'Comece pela Parte 1 (requisitos): abra o cartão, olhe o recorte do elemento ou use “Mostrar na página” e responda.',
+    'Na dúvida, “Não consegui verificar”: não aprova nem reprova. Ao responder “Não”, descreva o que viu; a frase vai para o quadro de constatações.',
+    'Errou? “Rever resposta” corrige; a anterior fica no histórico.',
+  ]) howto.append(el('li', step));
+  header.append(howto);
   const toggleLabel = el('label', undefined, 'lay-toggle');
   const toggle = document.createElement('input');
   toggle.type = 'checkbox';
@@ -2357,6 +2398,7 @@ async function saveTabReadingAnswer(row, answer, note, trigger) {
     status.textContent = next
       ? `Resposta salva. Próximo ponto da sequência: ${tabReadingRowLabel(next)}.`
       : 'Resposta salva. Todos os pontos desta lista foram conferidos.';
+    announceSaved(status.textContent);
   } else status.textContent = 'Nada a salvar: essa resposta já estava registrada.';
   const fresh = refreshTabReading();
   focusTabReadingRow(fresh, row.occurrenceId);

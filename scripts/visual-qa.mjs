@@ -1709,6 +1709,10 @@ async function captureReport({ launch, panel, page, directory, attempt, shot }) 
   // única no arquivo entregue, que o passo (j) recorta depois.
   report.tabReading = await captureTabReading({ target, directory, attempt });
 
+  // (m) verificação guiada inteira nos dois temas e nas duas larguras (1280 e 380 px) ----------------
+  report.guidedThemes = await captureGuidedThemes({ target, directory, attempt });
+  report.screenshots.push(...report.guidedThemes.screenshots);
+
   // (k) os quatro arquivos entregues: o que a pessoa leva e assina -------------------------------
   // O pedido do produto é sobre o ARQUIVO, não sobre a tela: cada evidência citada aparece UMA vez no
   // anexo, com a imagem, o ID e os dois SHA-256. Os testes de unidade conferem o HTML; o que nenhum
@@ -2165,6 +2169,62 @@ const TAB_READING_ANSWER = `(async () => {
 
 /** A seção da leitura por Tab na conferência: o estado inicial, a primeira linha respondida e o bloco
  *  seguinte. Devolve também o que a própria seção diz, porque a captura não conta quantas linhas há. */
+/**
+ * A verificação guiada é a parte da tela em que a pessoa leiga trabalha: o progresso, a primeira pergunta
+ * aberta e a leitura por Tab. Cada combinação de largura (1280 e 380 px) e tema (claro e escuro) vira duas
+ * capturas — o começo da verificação e o começo da leitura por Tab —, recortadas do documento inteiro
+ * (`captureBeyondViewport`), para que a revisão compare as quatro aparências da mesma tela.
+ */
+async function captureGuidedThemes({ target, directory, attempt }) {
+  const result = { screenshots: [], metrics: [] };
+  // `untilSelector`: o recorte vai do começo de `selector` até o fim de `untilSelector` (limitado a `maxHeight`).
+  const clip = async (name, selector, maxHeight, untilSelector = null) => {
+    const box = await evaluate(target, `(() => {
+      const node = document.querySelector(${JSON.stringify(selector)});
+      if (!node) return null;
+      for (let atual = node.parentElement; atual; atual = atual.parentElement) if (atual.tagName === 'DETAILS') atual.open = true;
+      const rect = node.getBoundingClientRect();
+      const until = ${JSON.stringify(untilSelector)} ? document.querySelector(${JSON.stringify(untilSelector)}) : null;
+      const bottom = until ? until.getBoundingClientRect().bottom : rect.bottom;
+      return { x: Math.max(0, rect.left + scrollX - 8), y: Math.max(0, rect.top + scrollY - 8),
+        width: Math.min(document.documentElement.scrollWidth, rect.width + 16), height: bottom - rect.top + 16,
+        overflow: document.documentElement.scrollWidth > innerWidth + 1 };
+    })()`);
+    if (!box) return null;
+    const shot = await command(target, 'Page.captureScreenshot', { format: 'png', captureBeyondViewport: true,
+      clip: { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, maxHeight), scale: 1 } });
+    if (typeof shot?.data !== 'string') return null;
+    return { ...(await writeShot(directory, name, Buffer.from(shot.data, 'base64'))), horizontalOverflow: box.overflow };
+  };
+  for (const width of [1280, 380]) {
+    for (const [scheme, word] of [['light', 'claro'], ['dark', 'escuro']]) {
+      const variant = await attempt(`verificacao-guiada:${width}-${word}`, async () => {
+        await command(target, 'Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
+        await command(target, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
+        try {
+          await evaluate(target, `(() => {
+            const card = document.querySelector('#review-list details.lay-card:not(.answered)');
+            if (card) card.open = true;
+            return true;
+          })()`);
+          await sleep(500);
+          const names = [];
+          const top = await clip(`13-verificacao-${width}-${word}.png`, '.review-controls', width < 600 ? 4_200 : 2_800, '#review-list');
+          if (top) names.push(top);
+          const tab = await clip(`13b-leitura-tab-${width}-${word}.png`, '#lay-tab-reading', width < 600 ? 3_200 : 1_800);
+          if (tab) names.push(tab);
+          return names;
+        } finally {
+          await command(target, 'Emulation.setEmulatedMedia', { media: '', features: [{ name: 'prefers-color-scheme', value: '' }] });
+          await command(target, 'Emulation.clearDeviceMetricsOverride', {});
+        }
+      });
+      for (const saved of variant.value ?? []) { result.screenshots.push(saved.name); result.metrics.push(saved); }
+    }
+  }
+  return result;
+}
+
 async function captureTabReading({ target, directory, attempt }) {
   const report = { present: false, screenshots: [], failure: null };
   const start = await attempt('leitura-tab:estado-inicial', () => evaluate(target, TAB_READING_STATE));

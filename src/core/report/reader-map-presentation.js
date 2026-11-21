@@ -20,7 +20,7 @@ export const READER_MAP_LEGACY_INTRO = 'Mapa guardado de uma revisão anterior: 
 const LIMITATIONS = Object.freeze({
   'observed-dom-ax-order-not-literal-assistive-technology': 'A ordem e os anúncios são estimativas do estado observado, não uma reprodução de leitor de tela.',
   'non-atomic-source-geometry': 'A captura e a geometria são lidas em passos separados. A diferença entre elas é medida, e o mapa não marca quando passa da tolerância.',
-  'top-document-open-shadow-only': 'O mapa cobre o documento principal e Shadow DOM aberto.',
+  'top-document-open-shadow-only': 'O mapa cobre o documento principal e os componentes web abertos.',
   'rasterization-browser-dependent': 'A aparência pode variar conforme o navegador e o sistema operacional.',
   'source-capture-may-contain-personal-data': 'A captura original pode conter dados pessoais visíveis.',
   'frame-content-omitted': 'O conteúdo interno de frames não foi anotado.',

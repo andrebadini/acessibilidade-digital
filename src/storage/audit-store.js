@@ -35,7 +35,9 @@ const EXPORT_DELIVERY_KEY_PREFIX = '__audit_export_delivery__:';
 const EXPORT_RECEIPT_KEY_PREFIX = '__audit_export_receipt__:';
 const RETENTION_CLEANUP_CURSOR_KEY = '__audit_retention_cleanup__';
 const DEFAULT_EXPORT_LEASE_TTL_MS = 2 * 60 * 1000;
-const MAX_EXPORT_LEASE_TTL_MS = 10 * 60 * 1000;
+// A página de exportação pede 20 minutos (quatro diálogos "Perguntar onde salvar" de até 3 minutos cada,
+// mais a impressão do PDF); um teto menor recusava toda exportação.
+const MAX_EXPORT_LEASE_TTL_MS = 20 * 60 * 1000;
 const EXPORT_CLEANUP_MESSAGE = 'Um arquivo obsoleto da exportação não pôde ser removido com confirmação; tente gerar o relatório novamente.';
 const EXPORT_FORMATS = new Set(EXPORT_FORMATS_V1);
 const EXPORT_MIME_V1 = Object.freeze({

@@ -4,7 +4,7 @@ import test from 'node:test';
 
 import { REPORT_CSS } from '../../src/core/report/report.css.js';
 import {
-  createLeanImageRegistry, h, leanTreeToHtml, LEAN_EXAMPLES_PER_ITEM, LEAN_PRIORITY_LIMIT, LEAN_SECTION_TITLES,
+  buildLeanReportTree, createLeanImageRegistry, h, leanTreeToHtml, LEAN_EXAMPLES_PER_ITEM, LEAN_PRIORITY_LIMIT, LEAN_SECTION_TITLES,
   projectLeanReport, shortSelector,
 } from '../../src/core/report/lean-report.js';
 
@@ -104,4 +104,25 @@ test('cada texto embutido tem o hash de CSP certo, inclusive a folha do renderiz
   assert.equal(assertReportCssHashConsistent(REPORT_CSS, REPORT_CSS_CSP_HASH), REPORT_CSS_CSP_HASH);
   assert.equal(assertReportCssHashConsistent(LEGACY_REPORT_CSS, LEGACY_REPORT_CSS_CSP_HASH), LEGACY_REPORT_CSS_CSP_HASH);
   assert.equal(assertReportCssHashConsistent(REPORT_VIEW_SCRIPT, REPORT_VIEW_SCRIPT_CSP_HASH), REPORT_VIEW_SCRIPT_CSP_HASH);
+});
+
+test('um positivo de item que também tem falha continua na lista, com a nota “há também falha neste item”', () => {
+  const failed = cardIssue(0, { itemId: '5.2.1' });
+  const passedSame = { ...cardIssue(1, { itemId: '5.2.1' }), title: 'Outra verificação do 5.2.1', displayOutcome: 'passed', originalOutcome: 'passed' };
+  passedSame.occurrences = passedSame.occurrences.map(occurrence => ({ ...occurrence, outcome: 'passed' }));
+  const passedOther = { ...cardIssue(2, { itemId: '5.3.1' }), displayOutcome: 'passed', originalOutcome: 'passed' };
+  passedOther.occurrences = passedOther.occurrences.map(occurrence => ({ ...occurrence, outcome: 'passed' }));
+  const view = viewWith([failed]);
+  view.issues.passed = [passedSame, passedOther];
+  view.technicalEvidence.push(...[passedSame, passedOther].flatMap(issue => issue.occurrences.map(occurrence => ({
+    evidenceId: occurrence.evidenceRefs[0], kind: 'element', pageId: 'page-1', nodeId: occurrence.occurrenceId,
+    selector: { css: 'img' }, snippet: '<img>', accessibility: { role: 'img', name: '', visibleText: '' },
+  }))));
+  const data = projectLeanReport(view);
+  assert.deepEqual(data.positives.map(card => [card.itemId, card.alsoIn]), [['5.2.1', 'failed'], ['5.3.1', null]]);
+  assert.deepEqual(data.findings.map(card => card.itemId), ['5.2.1']);
+  const html = leanTreeToHtml(buildLeanReportTree(view, { mode: 'html', images: createLeanImageRegistry() }).sections[2]);
+  assert.match(html, /data-report-also="failed"[^>]*>.*5\.2\.1 .*há também falha neste item<\/a>/su);
+  assert.match(html, /href="#item-5-2-1">há também falha neste item/u);
+  assert.equal((html.match(/data-report-also=/gu) ?? []).length, 1, 'o positivo sem falha no mesmo item fica sem nota');
 });

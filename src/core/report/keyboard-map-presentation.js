@@ -26,8 +26,8 @@ const HOVER_ONLY_REASON = 'abre opções só quando o mouse passa por cima; o Ta
 
 const LIMITATIONS = Object.freeze({
   'tab-order-estimated-not-observed': 'A ordem da lista é estimada pelo código da página; não foi observada pressionando Tab.',
-  'top-document-open-shadow-only': 'A lista cobre o documento principal e o Shadow DOM aberto.',
-  'closed-shadow-root-omitted': 'Conteúdo dentro de Shadow DOM fechado não entra na lista.',
+  'top-document-open-shadow-only': 'A lista cobre o documento principal e os componentes web abertos.',
+  'closed-shadow-root-omitted': 'O conteúdo de componentes web fechados não entra na lista.',
   'frame-content-omitted': 'O conteúdo de frames internos não entra na lista.',
   'non-uniform-pixel-scale': 'As escalas horizontal e vertical da captura não são uniformes.',
   'stops-outside-source-clamped': 'Itens fora da área capturada foram encaixados na borda da imagem.',

@@ -1641,3 +1641,39 @@ test('a requested PDF that cannot be generated is reported without inventing CSV
   assert.deepEqual(result.deliveryReceipt.limitations, ['O PDF não foi gerado devido a uma limitação técnica local.']);
   assert.doesNotMatch(result.deliveryReceipt.limitations.join(' '), /CSV/iu);
 });
+
+test('fechar a aba de exportação durante a impressão do PDF fecha também a aba de impressão', async () => {
+  const events = [];
+  const listeners = new Map();
+  const pageLifecycle = {
+    addEventListener(type, handler) { events.push(['listen', type]); listeners.set(type, handler); },
+    removeEventListener(type, handler) { events.push(['unlisten', type]); if (listeners.get(type) === handler) listeners.delete(type); },
+  };
+  let releaseReady;
+  const ready = new Promise(resolve => { releaseReady = resolve; });
+  const running = runReportExport({ auditModel: clone(SAMPLE_AUDIT), now: () => '2026-08-26T15:00:00.000Z' }, {
+    urlApi: { createObjectURL() { return 'blob:chrome-extension://test/print'; }, revokeObjectURL() {} },
+    tabAdapter: {
+      async createPrintTab() { return { id: 77 }; },
+      // A impressão fica parada aqui, como numa página grande; é quando a pessoa fecha a aba de exportação.
+      async waitForReady() { await ready; },
+      async connectCdp() { return { async disconnect() {} }; },
+      async waitForAssets() {},
+      async removeTab(id) { events.push(['remove', id]); },
+    },
+    async pdfRenderer() { return { bytes: PDF, usedFallback: false, limitations: [] }; },
+    downloadsAdapter: fakeDownloads(events),
+    pageLifecycle,
+  });
+  while (!listeners.has('pagehide')) await new Promise(resolve => setImmediate(resolve));
+  // A página de exportação some: o `finally` da impressão nunca rodaria, então o fechamento sai aqui.
+  listeners.get('pagehide')();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events.filter(entry => entry[0] === 'remove'), [['remove', 77]]);
+  // Numa impressão que termina normalmente, o registro é desfeito e a aba é fechada uma vez pelo `finally`.
+  releaseReady();
+  await running;
+  assert.deepEqual(events.filter(entry => entry[0] === 'listen' || entry[0] === 'unlisten'),
+    [['listen', 'pagehide'], ['unlisten', 'pagehide']]);
+  assert.equal(listeners.has('pagehide'), false);
+});
