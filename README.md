@@ -58,8 +58,14 @@
 - **Automação honesta.** O que a máquina consegue concluir aparece como falha, alerta ou aprovado; o que depende de
   julgamento humano vira uma pergunta clara na revisão guiada. A ferramenta não declara conformidade que não pode
   comprovar.
-- **Relatórios prontos para entregar.** Exporte HTML autocontido, PDF, CSV e JSON-LD/EARL, com capturas, recortes de
-  cada elemento e hashes SHA-256 das evidências.
+- **Relatórios curtos e prontos para entregar.** Exporte HTML autocontido, PDF, CSV e JSON-LD/EARL. O relatório vai
+  direto ao ponto: resumo, o que corrigir primeiro, um cartão por item da norma com elementos de exemplo e texto para
+  citação, revisão humana, mapas, matriz e método. Na página de teste do projeto, o PDF tem 11 páginas, contra 125
+  na versão anterior.
+- **Tema claro e escuro.** O painel, o relatório dentro da extensão, a exportação e a leitura por Tab seguem o tema do
+  sistema; os arquivos exportados são sempre claros.
+- **Análises que merecem confiança.** Os 146 itens do catálogo foram conferidos um a um com o texto da norma, e o que
+  a máquina não consegue medir fica "sem conclusão", em vez de virar aprovação.
 
 ## Recursos
 
@@ -70,11 +76,11 @@
 | 📍 **Sinais na própria página** | Marcadores numerados sobre os elementos com falha (×), alerta (!), revisão (?) ou aprovado (✓). |
 | ⌨️ **Mapa do teclado** | Uma caixa numerada em cada parada do Tab e, à parte, o que parece clicável mas o teclado não alcança. |
 | 🗣️ **Mapa de leitura** | Códigos curtos sobre a página e, ao lado, o que um leitor de tela falaria em cada ponto. |
-| 🧭 **Revisão humana guiada** | Cada pendência vira uma pergunta sobre o que se vê (Sim, Não, Não consegui verificar), com destaque, zoom de 200 %, largura de celular e espaçamento de leitura. |
+| 🧭 **Revisão humana guiada** | Cada pendência vira uma pergunta sobre o que se vê (Sim, Não, Não consegui verificar), com destaque, zoom de 200 %, largura de celular e espaçamento de leitura, no mesmo visual do relatório e com o progresso das respostas. |
 | 🔁 **Leitura por Tab** | Percurso guiado pela sequência de foco, com ou sem áudio (voz instalada no computador, sem vozes on-line). |
-| 📋 **Quadro de constatações** | A situação de cada requisito da norma e frases prontas para citação, com página, elemento, data e evidência. |
+| 📋 **Constatações por item da ABNT** | Um cartão por item da norma com falha ou alerta: o que foi encontrado, quem é afetado, como corrigir, até três elementos de exemplo e um texto pronto para citação. A **Matriz ABNT NBR 17225** mostra a situação dos 146 itens. |
 | 👥 **Personas** | Simulações de leitor de tela, acromatopsia e navegação por teclado. |
-| 📦 **Exportação** | Um botão por formato (PDF, HTML, CSV, JSON) e "Baixar todos os formatos". |
+| 📦 **Exportação** | Um botão por formato (**Baixar PDF**, **Baixar HTML**, **Baixar planilha (CSV)**, **Baixar dados (JSON)**) e **Baixar todos os formatos**, com uma linha por arquivo dizendo o resultado. O CSV (`audita-occurrences-v4`) traz todas as ocorrências; o JSON é o registro técnico completo. |
 
 O motor combina regras próprias com o [axe-core](https://github.com/dequelabs/axe-core), empacotado na extensão (sem
 código remoto).
@@ -87,8 +93,8 @@ As capturas mostram a extensão real sobre um portal fictício de demonstração
 | Sinais na página | Explicação de cada ocorrência |
 | --- | --- |
 | <img src="store-assets/screenshot-1-sinais.png" alt="Painel lateral com o resumo da auditoria e sinais numerados sobre os elementos da página" width="100%"> | <img src="store-assets/screenshot-2-explicacao.png" alt="Ficha de uma ocorrência com explicação em linguagem simples, item da ABNT e critério WCAG" width="100%"> |
-| **Mapa do teclado** | **Quadro de constatações** |
-| <img src="store-assets/screenshot-3-mapa-teclado.png" alt="Mapa do teclado com caixas numeradas em cada parada do Tab" width="100%"> | <img src="store-assets/screenshot-4-constatacoes.png" alt="Quadro de constatações com a situação de cada requisito da ABNT NBR 17225" width="100%"> |
+| **Mapa do teclado** | **Constatações por item** |
+| <img src="store-assets/screenshot-3-mapa-teclado.png" alt="Mapa do teclado com caixas numeradas em cada parada do Tab" width="100%"> | <img src="store-assets/screenshot-4-constatacoes.png" alt="Constatações com a situação de cada requisito da ABNT NBR 17225" width="100%"> |
 
 <p align="center">
   <img src="store-assets/screenshot-5-relatorio.png" alt="Relatório completo com sumário, filtros e evidências" width="80%">
@@ -128,10 +134,12 @@ usar a extensão.
 3. Selecione **Auditar a página atual**. Abrir o painel não inicia a coleta: esse botão é a confirmação explícita.
    A inspeção acontece na própria página e somente para leitura: a extensão não cria aba, não navega, não rola e não
    move o foco durante a coleta.
-4. Acompanhe as cinco etapas da avaliação. Ao final, o painel mostra o sumário, os filtros e as fichas das ocorrências,
-   agrupadas por item da ABNT.
-5. Use **Mostrar sinais na página** para ver cada elemento marcado e **Abrir relatório completo** para a revisão guiada.
-6. A exportação baixa HTML autocontido, PDF, CSV e JSON-LD/EARL, cada formato no seu botão ou todos de uma vez.
+4. Acompanhe as etapas da avaliação, que têm nome. Ao final, o painel mostra quatro cartões (falhas, alertas,
+   suspeitas a confirmar e positivos), uma barra de proporção e os resultados por item da ABNT, com as falhas primeiro.
+5. Use **Mostrar sinais na página** para ver cada elemento marcado e **Abrir relatório completo** para o relatório
+   curto e a revisão guiada.
+6. A exportação baixa HTML autocontido, PDF, CSV e JSON-LD/EARL, cada formato no seu botão ou todos de uma vez. O relatório
+   não traz hashes nem detalhes técnicos; para o registro técnico completo, use o JSON.
 
 Para auditar outro endereço, escolha **Outra URL**; para várias páginas, **Lote de páginas** (de 2 a 20 URLs, uma por
 linha). Nesses casos cada endereço é aberto em uma aba temporária inativa, removida ao final.

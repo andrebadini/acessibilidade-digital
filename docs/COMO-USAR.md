@@ -1,13 +1,13 @@
 # Audita Acessibilidade — instalar e usar
 
-Guia da versão 1.1.50. A disponibilidade do pacote depende do registro de entrega; este guia não constitui publicação na loja.
+Guia da versão 1.2.0. A disponibilidade do pacote depende do registro de entrega; este guia não constitui publicação na loja.
 
 ## Instalar ou atualizar, sem login
 
 1. Descompacte o ZIP entregue em uma pasta permanente.
 2. No Chrome, abra `chrome://extensions` e ative **Modo do desenvolvedor**.
 3. Escolha **Carregar sem compactação** e selecione a pasta que contém `manifest.json`.
-4. Confira a versão **1.1.50** e fixe Audita Acessibilidade na barra, se desejar.
+4. Confira a versão **1.2.0** e fixe Audita Acessibilidade na barra, se desejar.
 
 Não é preciso instalar bibliotecas, Node.js, axe-core ou criar conta. O motor já está incluído. O Modo do desenvolvedor é necessário para esta distribuição local; não implica programação pelo usuário.
 
@@ -16,14 +16,30 @@ Para atualizar uma instalação existente, exporte os relatórios que deseja gua
 ## Fazer a primeira avaliação
 
 1. Abra uma página HTTP/HTTPS e clique no ícone da extensão. O painel lateral ficará ao lado da página.
-2. Escolha **Evidência completa**, **Somente elementos** ou **Sem imagens**. Oculte dados pessoais antes de permitir capturas.
-3. Use **Auditar a página atual**. O painel mostra o progresso. Os modos com foto **sempre concluem** sem pedir confirmação: não há pausa por conteúdo sensível (quem audita não usa senha nem dados sensíveis). Se a auditoria não puder prosseguir no modo escolhido, o painel **explica** o que aconteceu e sugere refazer no modo sem pixels; ele não volta ao início em silêncio.
-4. Consulte o sumário. Clique em um cartão para filtrar e expanda um item ABNT para entender os resultados e as orientações.
+2. Escolha **Evidência completa**, **Somente elementos** ou **Sem imagens** (três cartões na tela inicial). Oculte dados pessoais antes de permitir capturas.
+3. Use **Auditar a página atual**, a ação principal da tela inicial. O painel mostra o progresso, com as etapas nomeadas: abrindo o site, lendo a estrutura, verificando acessibilidade, preparando evidências e gerando relatório. Os modos com foto **sempre concluem** sem pedir confirmação: não há pausa por conteúdo sensível (quem audita não usa senha nem dados sensíveis). Se a auditoria não puder prosseguir no modo escolhido, o painel **explica** o que aconteceu e sugere refazer no modo sem pixels; ele não volta ao início em silêncio.
+4. Consulte o resultado: quatro cartões (falhas confirmadas, recomendações e alertas, suspeitas a confirmar e resultados positivos), uma barra de proporção com legenda e a lista **Resultados por item ABNT**, com as falhas primeiro e um selo de impacto em cada uma. Clique em um cartão para filtrar e abra um item ABNT para entender o resultado e a orientação.
 5. Use **Mostrar sinais na página** e **Destacar elemento**, quando disponíveis, para localizar um achado. A moldura se refere ao elemento confirmado; se a página mudou ou o alvo não puder ser localizado, consulte a captura histórica.
-6. Use **Abrir relatório completo**. A exportação entrega **HTML, PDF, CSV e JSON**. O HTML oferece detalhes expansíveis; o PDF reúne orientações essenciais e evidências sem repetir o dossiê de cada ocorrência. **Imprimir resumo / salvar PDF** gera uma edição executiva separada, que não substitui o relatório completo.
-7. Para uma nova avaliação, use **Refazer auditoria** e confirme a página e o modo. O relatório anterior não é apagado por essa ação.
+6. Use **Abrir relatório completo**. O relatório abre em outra aba, em formato curto e visual, e acompanha o tema claro ou escuro do sistema. No grupo **Baixar relatório**, cada formato tem seu botão: **Baixar PDF**, **Baixar HTML**, **Baixar planilha (CSV)** e **Baixar dados (JSON)**; **Baixar todos os formatos** baixa os quatro. Os arquivos exportados são sempre claros. O HTML e o PDF têm a mesma estrutura; o HTML também traz listas completas recolhidas, que o PDF não abre. O CSV traz todas as ocorrências, e o JSON é o registro técnico completo da auditoria.
+7. A aba de exportação mostra uma linha por arquivo e, quando um não foi baixado, o motivo. Um arquivo que falhou não impede os outros.
+8. Para uma nova avaliação, use **Refazer auditoria** e confirme a página e o modo. O relatório anterior não é apagado por essa ação.
 
 A inspeção da página atual acontece na própria página, somente para leitura: a extensão não cria aba, não navega, não rola e não move o foco, e a página permanece como você a deixou. Como o documento observado é o que está aberto, o estado atual — inclusive o que ainda não foi salvo — faz parte da avaliação. Os sinais são uma ação posterior solicitada por você, não parte da varredura invisível.
+
+## Entender o relatório
+
+O relatório é curto de propósito. Ele segue sempre esta ordem, no HTML, no PDF e na aba aberta pela extensão:
+
+1. **Cabeçalho:** a página avaliada, a data, a versão da extensão, o estado da auditoria e uma frase de ressalva: o resultado é automático, vale para o que foi observado e não é certificação.
+2. **Resumo:** quatro indicadores (**Não conformidades**, **Recomendações e alertas**, **Suspeitas a confirmar** e **Resultados positivos**), a barra dos requisitos obrigatórios da norma (não atendidos, atendidos, não aplicáveis e sem conclusão), as barras **Por impacto**, a cobertura automática e as principais limitações.
+3. **O que corrigir primeiro:** até cinco prioridades.
+4. **Constatações por item da ABNT:** um cartão por item com falha ou alerta, com o que foi encontrado, quem é afetado, como corrigir, até três elementos de exemplo e um **texto para citação** por item. Os outros elementos estão no CSV. As suspeitas aparecem em cartões compactos, com a pergunta a responder.
+5. **Revisão humana:** o que já foi respondido e o que ainda falta.
+6. **Mapas de leitura e de teclado:** a imagem, as contagens e a lista de problemas.
+7. **Matriz ABNT NBR 17225:** resumo por seção, itens não atendidos e itens sem conclusão. A matriz completa dos 146 itens é recolhida e só aparece na tela.
+8. **Método e limites.**
+
+No relatório aberto pela extensão, a barra **Seções do relatório** leva a cada parte. Use **Copiar texto para citação** num cartão de constatação e confira o texto antes de usá-lo. **Ver e destacar na página** localiza o elemento na página auditada, quando ela continua aberta e igual ao que foi observado.
 
 ## Conferir a leitura por Tab, com ou sem áudio
 
@@ -63,27 +79,28 @@ outros textos podem conter dados pessoais. Revise os arquivos antes de compartil
 
 ## Outros recursos
 
+- **Tema escuro:** o painel, o relatório dentro da extensão, a página de exportação e a leitura por Tab seguem o tema do sistema; não há botão para trocar.
 - **Outra URL:** informe o endereço e escolha o modo de evidência. O endereço é aberto em uma aba temporária inativa, removida ao final.
 - **Lote de páginas:** informe de 2 a 20 URLs, uma por linha. O resultado é consolidado; não há descoberta ilimitada de links. Cada página é aberta em aba temporária inativa.
 - **Personas:** leitor de tela com prévia falada/legenda, acromatopsia e navegação por teclado. São apoios de teste, não substitutos da experiência real de uma pessoa com deficiência. Use os controles de encerramento e Escape quando disponível.
-- **Revisão guiada (revisão humana):** no relatório, a seção “Revisão humana guiada” reúne as perguntas que dependem do seu olhar, em linguagem simples e agrupadas pelo que você vê (página inteira, imagens, links, botões, formulários, teclado, cores, texto, organização, mídia e tempo). Os requisitos (obrigatórios) vêm primeiro; as recomendações ficam numa segunda parte, opcional. Veja a seção abaixo.
+- **Revisão guiada (revisão humana):** no relatório aberto pela extensão, a verificação guiada reúne as perguntas que dependem do seu olhar, em linguagem simples e agrupadas pelo que você vê (página inteira, imagens, links, botões, formulários, teclado, cores, texto, organização, mídia e tempo). Os requisitos (obrigatórios) vêm primeiro; as recomendações ficam numa segunda parte, opcional. Veja a seção abaixo.
 
-## Revisão guiada e quadro de constatações
+## Revisão guiada e constatações por item
 
 A extensão só conclui sozinha o que consegue medir. O restante é perguntado a você, sem exigir conhecimento de HTML:
 
 1. Abra o relatório completo e informe seu nome em **Nome da pessoa avaliadora**.
-2. Em **Revisão guiada**, abra um cartão. Cada cartão mostra o elemento (captura, nome lido pela extensão e, quando houver, uma **pista** do que foi medido) e o botão **Mostrar na página**, que destaca o elemento na aba auditada.
+2. Em **Revisão guiada**, que usa o mesmo visual do relatório e mostra o progresso, abra um cartão. Cada cartão mostra o elemento (captura, nome lido pela extensão e, quando houver, uma **pista** do que foi medido) e o botão **Mostrar na página**, que destaca o elemento na aba auditada.
 3. Leia a pergunta e, se precisar, **Como verificar**. Algumas perguntas têm ajudas na própria página: **Ampliar para 200%**, **Ver como celular (320 px)**, **Aplicar espaçamento de leitura** e **Voltar ao normal**. Elas só mudam a apresentação na aba auditada e são desfeitas com **Voltar ao normal**.
 4. Responda **Sim**, **Não**, **Não consegui verificar** ou **Não existe nesta página**. Na dúvida, use **Não consegui verificar**: ela não aprova nem reprova. Ao responder **Não**, descreva o que constatou; um rascunho editável já vem preenchido.
 5. Nas imagens, uma única pergunta (“Para que serve esta imagem?”) resolve os itens 5.2.1 a 5.2.6, combinando sua resposta com o texto alternativo que a extensão leu.
 6. Errou? Use **Rever resposta**. A resposta anterior continua registrada no histórico.
 
-O **Quadro de constatações** lista os 96 requisitos da ABNT NBR 17225:2025 na situação observada: não atendidos, atendidos, não aplicáveis e sem conclusão. Cada requisito não atendido traz o elemento, a constatação (automática ou humana, com nome e hora) e um parágrafo pronto para citação, com a evidência. Use **Copiar texto para citação** e confira o texto antes de usá-lo. O quadro também aparece no HTML e no PDF exportados.
+As **Constatações por item da ABNT** e a **Matriz ABNT NBR 17225** mostram a situação de cada requisito da norma: não atendidos, atendidos, não aplicáveis e sem conclusão. Cada item com falha ou alerta traz o elemento, a constatação (automática ou humana, com nome e hora) e um parágrafo pronto para citação. Use **Copiar texto para citação** e confira o texto antes de usá-lo. As respostas que você registrou aparecem na seção **Revisão humana** do HTML e do PDF exportados.
 
 ## Entender os resultados
 
-Falhas detectadas, recomendações/alertas e suspeitas concretas são distintos. O **checklist geral ainda não avaliado** não conta como problema da página. Resultados positivos valem apenas para o que foi observado.
+Falhas detectadas, recomendações/alertas e suspeitas concretas são distintos. As perguntas gerais ainda não respondidas aparecem só como uma linha com a contagem e não contam como problema da página. Resultados positivos valem apenas para o que foi observado.
 
 **Cobertura automática** mede conclusões automáticas do motor próprio sobre seu inventário. O **índice técnico** considera os testes aplicáveis concluídos desse motor; não inclui todas as revisões ou regras axe. As fórmulas estão explicadas no relatório. Nenhum deles representa certificação, nota oficial da ABNT ou determinação de multa.
 
