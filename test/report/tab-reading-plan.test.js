@@ -186,3 +186,14 @@ test('a seção diz em uma frase o que está sendo conferido', () => {
   // Sem jargão: nada de ARIA, seletor ou sigla de critério na pergunta da pessoa leiga.
   assert.doesNotMatch(TAB_READING_QUESTION, /aria|WCAG|role|seletor/iu);
 });
+
+test('a sugestão que já termina em ponto não ganha um segundo ponto depois das aspas', () => {
+  const row = (note) => ({
+    occurrenceId: 'o1', number: 1, announcement: 'mais detalhes, link', element: { name: 'mais detalhes', roleWord: 'link' },
+    decision: { answer: 'não conforme', note },
+  });
+  const ended = tabReadingFindingText([row('O anúncio deveria dizer o mesmo que o texto visível.')]);
+  assert.match(ended, /O que deveria dizer: “O anúncio deveria dizer o mesmo que o texto visível\.”$/u);
+  assert.doesNotMatch(ended, /\.”\./u);
+  assert.match(tabReadingFindingText([row('Mais detalhes sobre vacinação')]), /“Mais detalhes sobre vacinação”\.$/u);
+});

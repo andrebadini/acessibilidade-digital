@@ -294,7 +294,7 @@ test('prova o mapa do teclado: cartões que só abrem com o mouse ficam sem caix
   assert.match(salvo.status, /Resposta salva/u);
   const naTela = await extension.evaluate(report, `(() => {
     const block=document.querySelector('[data-review-marks]');
-    return { text: block.closest('li').textContent,
+    return { text: block.closest('tr').textContent,
       crop: block.querySelector('svg[data-marks-crop="1"]')?.getAttribute('viewBox') ?? '',
       outline: Boolean(block.querySelector('rect.marks-area-outline')),
       outlineStyle: (() => {
@@ -322,7 +322,7 @@ test('prova o mapa do teclado: cartões que só abrem com o mouse ficam sem caix
   })()`);
   await extension.captureJourney('report-keyboard-map-marks', report, { captureBeyondViewport: false });
 
-  // Exportação: o artefato do mapa chega ao JSON e o texto entregue mantém legenda, listas e hash.
+  // Exportação: o artefato do mapa chega ao JSON (com os hashes) e o texto entregue mantém legenda e listas, sem hash.
   await extension.click(report, 'button[data-report-export]');
   const downloads = await extension.waitForFourDownloads({ auditId, timeoutMs: 300_000, intervalMs: 50 });
   const [jsonBytes, html] = await Promise.all([
@@ -401,30 +401,11 @@ test('prova o mapa do teclado: cartões que só abrem com o mouse ficam sem caix
   assert.ok(html.includes('data-keyboard-map-page="page-1"'));
   assert.ok(html.includes('data-keyboard-map-stop="1"'));
   assert.ok(html.includes('Cada caixa azul numerada é um lugar onde a tecla Tab para'));
-  assert.ok(html.includes(map.hash));
-
-  // Anexo de evidências do HTML entregue (1.1.62): cada evidência aparece UMA VEZ, com ID e os dois
-  // SHA-256 inteiros, e a ocorrência aponta para o item do anexo — nenhum hash é abreviado e nenhuma
-  // frase manda procurar a captura no arquivo.
-  const annexFiches = [...html.matchAll(/data-report-evidence="([^"]+)"/gu)].map(match => match[1]);
-  assert.ok(annexFiches.length > 0, 'o Anexo de evidências precisa listar as evidências citadas');
-  assert.equal(new Set(annexFiches).size, annexFiches.length, `cada evidência aparece uma vez: ${JSON.stringify(annexFiches)}`);
-  assert.ok(html.includes('Impressão digital (SHA-256) do registro'));
-  assert.ok(html.includes('SHA-256 do arquivo de imagem (PNG)'));
-  assert.ok(html.includes('impressão digital do arquivo: qualquer alteração na imagem muda esse código'),
-    'a explicação em linguagem simples acompanha o anexo');
-  const annexLinks = [...html.matchAll(/Ver Anexo de evidências, item (\d+)<\/a>/gu)].map(match => Number(match[1]));
-  assert.ok(annexLinks.length > 0, 'a ocorrência precisa apontar para o item do anexo');
-  for (const number of annexLinks) assert.ok(html.includes(`id="report-evidence-${number}"`), `item ${number} precisa existir no anexo`);
-  for (const evidenceId of annexFiches) {
-    assert.match(html, new RegExp(`Item \\d+ — ${evidenceId}`, 'u'),
-      `o item do anexo precisa nomear a evidência ${evidenceId}`);
-  }
-  // O SHA-256 do arquivo anunciado no anexo é o dos bytes do PNG guardado: recalculado aqui, byte a byte.
-  // 1.1.62: nesta página estável os elementos caem DENTRO da captura integral e não pedem captura de tela
-  // própria — o recorte do cartão sai daquela imagem, e o arquivo que a ficha do elemento anuncia é o PNG
-  // dela. O teste recalcula o hash do arquivo que a evidência realmente usa: a miniatura do elemento quando
-  // existe, e a captura integral quando é ela que sustenta o recorte.
+  // 1.2.0: o relatório legível não traz hash, ID interno nem anexo com SHA-256 — o JSON continua sendo o
+  // registro técnico completo (os campos de integridade continuam nele, conferidos abaixo).
+  const visibleText = html.replace(/<style[^>]*>[\s\S]*?<\/style>|<script[^>]*>[\s\S]*?<\/script>|<meta[^>]*>|<[^>]*>/gu, ' ');
+  assert.doesNotMatch(visibleText, /hash|sha-?256|impressão digital/iu, 'nenhum hash no texto do relatório entregue');
+  assert.equal(html.includes(map.hash), false, 'o hash do mapa fica só no JSON');
   const hashProof = await extension.evaluate(extension.harnessPage, `(async()=>{
     const store=(await import(chrome.runtime.getURL('/src/storage/audit-store.js'))).createAuditStore();
     const model=await store.getAudit(${JSON.stringify(auditId)});
@@ -452,8 +433,7 @@ test('prova o mapa do teclado: cartões que só abrem com o mouse ficam sem caix
     `nenhum elemento desta página precisa de captura própria: ${JSON.stringify(hashProof)}`);
   assert.equal(hashProof.positioned, hashProof.elements,
     `toda evidência de elemento guarda a posição na captura integral: ${JSON.stringify(hashProof)}`);
-  assert.ok(html.includes(hashProof.stored),
-    `o Anexo de evidências precisa mostrar o SHA-256 do arquivo ${hashProof.evidenceId}`);
+  assert.equal(html.includes(hashProof.stored), false, 'o SHA-256 do arquivo fica fora do relatório legível (1.2.0)');
   assert.ok(jsonBytes.includes(hashProof.stored), 'o JSON entregue carrega o mesmo hash do arquivo');
 
 

@@ -112,6 +112,7 @@ main.report{max-width:1040px;margin:0 auto;padding:24px 16px 48px;display:grid;g
 .positive-list{margin:0;padding:0;list-style:none;columns:2 280px;column-gap:24px}
 .positive-list li{break-inside:avoid;padding:3px 0}
 .positive-list__icon{color:var(--ok);font-weight:700}
+.positive-list__also{color:var(--ink-2);font-size:14px}
 .button{font:inherit;display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 16px;border-radius:var(--radius-s);border:1px solid var(--line-strong);background:var(--surface);color:var(--brand);font-weight:600;cursor:pointer;transition:background-color 150ms,border-color 150ms}
 .button:hover{background:var(--sunken)}
 .button--primary{background:var(--action);border-color:var(--action);color:var(--on-action)}
@@ -205,9 +206,11 @@ h4{break-after:avoid}
 .priority__title{font-size:10.5pt}
 .priority__fix{font-size:9.5pt}
 .card-stack{gap:10px}
-.finding-card{padding:10px 14px;break-inside:auto}
+.finding-card{padding:10px 14px;break-inside:avoid}
 .example-list{break-inside:avoid}
 .finding-card__title,.finding-card .pill-row,.finding-card__facts{break-inside:avoid;break-after:avoid}
+.finding-card .examples{break-after:avoid}
+.finding-card__facts dd,.citation__text{orphans:3;widows:3}
 .suspect-card{padding:8px 12px;break-inside:avoid}
 .suspect-card p{font-size:9.5pt;margin:3px 0}
 .finding-card__title,.suspect-card__title{font-size:11pt}
@@ -221,7 +224,7 @@ h4{break-after:avoid}
 .example__figure .evidence-media{max-height:30mm}
 .example__figure figcaption{font-size:8.5pt}
 .example__selector{font-size:7.5pt}
-.citation{padding:8px 10px;margin-top:8px;break-inside:avoid}
+.citation{padding:8px 10px;margin-top:8px;break-inside:avoid;break-before:avoid}
 .citation__text{font-size:9.5pt}
 .positive-list{columns:2;font-size:9.5pt}
 table{font-size:9pt}
@@ -238,6 +241,8 @@ tr{break-inside:avoid}
 .map-card>h3,.map-card__counts,.map-card>.muted{break-after:avoid}
 .map-figure__image{max-height:104mm;width:auto;max-width:100%;margin:0 auto}
 .matrix-summary{break-inside:avoid}
+.matrix-failed{break-inside:avoid}
+.marks-area-outline{stroke:#b00020;print-color-adjust:exact}
 .card-stack--compact{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .map-figure figcaption{font-size:8pt}
 .compact-list{font-size:8.5pt;columns:2}
@@ -248,4 +253,4 @@ tr{break-inside:avoid}
 `;
 
 // Atualizado sempre que a folha muda (veja `scripts/report-css-hash.mjs`).
-export const REPORT_CSS_CSP_HASH = 'sha256-61G7cPdugELcGVmZwjptE89zoFVYyBe3gASpCj164Vc=';
+export const REPORT_CSS_CSP_HASH = 'sha256-HQ2zQFjE8Sl5x6DUiq3BCiIxcoxlrJg0VM1enITbgf4=';

@@ -19,7 +19,7 @@ import { decodePngDataUrl } from '../evidence/png.js';
 import { ANSWER_LABELS, compareItemIds, describeEvidenceElement, formatLocalInstant } from './lay-review.js';
 import { consolidatedCitationParagraph, scoreboardSentence } from './findings-board.js';
 import { readerMapPresentation } from './reader-map-presentation.js';
-import { keyboardMapCountsText, keyboardMapPresentation } from './keyboard-map-presentation.js';
+import { KEYBOARD_MAP_INTRO, KEYBOARD_MAP_TAB_HELP, keyboardMapCountsText, keyboardMapPresentation } from './keyboard-map-presentation.js';
 import { HUMAN_REVIEW_EMPTY } from './human-review-presentation.js';
 import { marksCropParts } from './review-marks-presentation.js';
 import { listedLimitations, viewportSummary } from './text-policy.js';
@@ -68,6 +68,10 @@ const CHAPTER_SUBJECTS = Object.freeze({
   '5.6': 'tabelas', '5.7': 'links e navegação', '5.8': 'botões e controles', '5.9': 'formulários',
   '5.10': 'apresentação e responsividade', '5.11': 'cores e contraste', '5.12': 'texto e espaçamento',
   '5.13': 'página e código', '5.14': 'áudio e vídeo', '5.15': 'animações', '5.16': 'tempo e interrupções',
+});
+// Nota do positivo cujo item também tem resultado não positivo em outra verificação.
+const ALSO_IN_TEXT = Object.freeze({
+  failed: 'há também falha neste item', alerts: 'há também alerta neste item', humanReview: 'há também suspeita a confirmar neste item',
 });
 const TONE = Object.freeze({
   failed: { icon: '✕', label: 'Não conformidade' },
@@ -294,9 +298,15 @@ export function projectLeanReport(view) {
   const findings = cards.filter(card => ['failed', 'alerts'].includes(card.result))
     .sort((left, right) => (left.result === 'failed' ? 0 : 1) - (right.result === 'failed' ? 0 : 1) || sortCards(left, right));
   const suspects = cards.filter(card => card.result === 'humanReview').sort(sortCards);
-  const positives = cards.filter(card => card.result === 'passed').sort(sortCards)
-    // Um item já listado como falha, alerta ou suspeita não reaparece como positivo por outra verificação.
-    .filter(card => !findings.some(other => other.itemId === card.itemId) && !suspects.some(other => other.itemId === card.itemId));
+  // Um item pode ter uma verificação atendida e outra com falha (por exemplo, duas regras no mesmo item).
+  // O positivo continua na lista — é o que o indicador "Resultados positivos" conta —, mas com a nota de
+  // que o item também aparece acima como falha, alerta ou suspeita, para ninguém ler o item como atendido.
+  const positives = cards.filter(card => card.result === 'passed').sort(sortCards).map(card => ({
+    ...card,
+    alsoIn: card.itemId === NO_ITEM ? null
+      : findings.find(other => other.itemId === card.itemId)?.result
+        ?? (suspects.some(other => other.itemId === card.itemId) ? 'humanReview' : null),
+  }));
   const priorities = [...findings].sort((left, right) => (left.result === 'failed' ? 0 : 1) - (right.result === 'failed' ? 0 : 1)
     || impactRank(left.impact) - impactRank(right.impact) || right.elementCount - left.elementCount || sortCards(left, right))
     .slice(0, LEAN_PRIORITY_LIMIT);
@@ -682,8 +692,9 @@ function findingsTree(data, view, options) {
     data.suspects.length ? h('div', { class: 'card-stack card-stack--compact', 'data-report-suspects': '' }, data.suspects.map(card => suspectCardTree(card, view, options)))
       : h('p', {}, 'Nenhuma suspeita pendente de confirmação.'),
     h('h3', {}, `Resultados positivos (${data.positives.length})`),
-    data.positives.length ? h('ul', { class: 'positive-list', 'data-report-positives': '' }, data.positives.map(card => h('li', { 'data-report-item-card': card.itemId, 'data-result': 'passed', 'data-page-occurrences': card.pageOccurrences },
-      h('span', { class: 'positive-list__icon', 'aria-hidden': 'true' }, '✓'), ` ${card.itemId === NO_ITEM ? '' : `${card.itemId} `}${card.title}`)))
+    data.positives.length ? h('ul', { class: 'positive-list', 'data-report-positives': '' }, data.positives.map(card => h('li', { 'data-report-item-card': card.itemId, 'data-result': 'passed', 'data-page-occurrences': card.pageOccurrences, ...(card.alsoIn ? { 'data-report-also': card.alsoIn } : {}) },
+      h('span', { class: 'positive-list__icon', 'aria-hidden': 'true' }, '✓'), ` ${card.itemId === NO_ITEM ? '' : `${card.itemId} `}${card.title}`,
+      card.alsoIn ? h('span', { class: 'positive-list__also' }, ' — ', h('a', { href: `#${itemAnchor(card.itemId)}` }, ALSO_IN_TEXT[card.alsoIn])) : null)))
       : h('p', {}, 'Nenhum resultado positivo registrado.'));
 }
 
@@ -759,6 +770,11 @@ function reviewTree(data, view, options) {
     !decisionsTable && !tabBlock ? h('p', { 'data-review-history-empty': '' }, HUMAN_REVIEW_EMPTY) : null);
 }
 
+const ROUTINE_KEYBOARD_LIMITATIONS = /^A ordem da lista é estimada|^A lista cobre o documento principal/u;
+function keyboardLimitations(map) {
+  return (map.limitations ?? []).filter(line => typeof line === 'string' && !ROUTINE_KEYBOARD_LIMITATIONS.test(line));
+}
+
 function mapsTree(data, view, options) {
   const readerMaps = readerMapPresentation(view.executive.pages, view.readerMaps ?? []);
   const keyboardMaps = keyboardMapPresentation(view.executive.pages, view.keyboardMaps ?? []);
@@ -796,7 +812,14 @@ function mapsTree(data, view, options) {
   const keyboard = keyboardMaps.map(map => h('article', { class: 'map-card keyboard-map-card', 'data-keyboard-map-page': map.pageId, 'data-map-status': map.status },
     h('h3', {}, `Mapa do teclado — ${map.title}`),
     h('p', { class: 'map-card__counts keyboard-map-counts' }, map.counts ? keyboardMapCountsText(map.counts) : map.summary),
-    map.counts && map.status !== 'complete' ? h('p', { class: 'muted' }, map.summary) : null,
+    // Quando a limitação abaixo já explica a imagem sem marcações, o resumo diria o mesmo duas vezes.
+    map.counts && map.status !== 'complete' && !(map.limitations ?? []).some(line => /mudou de tamanho/u.test(line)) ? h('p', { class: 'muted' }, map.summary) : null,
+    // A legenda das cores da imagem e o modo de conferir na página: sem ela, as caixas azuis e laranja
+    // da imagem ficam sem explicação no relatório.
+    map.segments.length ? h('p', { class: 'muted', 'data-keyboard-map-legend': '' }, `${KEYBOARD_MAP_INTRO} ${KEYBOARD_MAP_TAB_HELP}`) : null,
+    // Limites de rotina (ordem estimada, já dita na legenda; documento principal) ficam de fora: só o que
+    // muda a leitura desta página entra.
+    keyboardLimitations(map).length ? h('ul', { class: 'muted keyboard-map-limitations' }, keyboardLimitations(map).map(line => h('li', {}, line))) : null,
     figures(map, 'keyboard'),
     h('div', { class: 'map-problems', 'data-map-problems': 'keyboard' },
       h('h4', {}, `Itens que parecem clicáveis e o Tab não alcança (${map.suspects.length})`),
