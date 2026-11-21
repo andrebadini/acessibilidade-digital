@@ -641,8 +641,13 @@ async function narrowLayoutProof(page, selector) {
     const state = await evaluate(page, "(()=>{const button=document.querySelector(" + JSON.stringify(selector) +
       ");button?.focus();return {height:button?.getBoundingClientRect().height??0," +
       "overflow:document.documentElement.scrollWidth>document.documentElement.clientWidth+1," +
-      "outline:button?getComputedStyle(button).outlineStyle:'none'};})()");
-    const usable = state.height >= 44 && !state.overflow && state.outline !== 'none';
+      "outline:button?getComputedStyle(button).outlineStyle:'none'," +
+      // Os outros botões do mesmo grupo de controles também precisam caber na largura, com 44 px de alvo.
+      "siblings:[...(button?.parentElement?.querySelectorAll(':scope > button')??[])].filter(item=>item!==button&&item.getClientRects().length>0)" +
+      ".map(item=>{const box=item.getBoundingClientRect();return {id:item.id||item.dataset.focusId||item.textContent.trim().slice(0,40)," +
+      "height:Math.round(box.height),fits:box.left>=-1&&box.right<=document.documentElement.clientWidth+1};})};})()");
+    const siblingsUsable = state.siblings.every(sibling => sibling.fits && sibling.height >= 44);
+    const usable = state.height >= 44 && !state.overflow && state.outline !== 'none' && siblingsUsable;
     assert.ok(usable, 'RETENTION_NARROW_LAYOUT:' + JSON.stringify({ selector, ...state }));
     return usable;
   } finally { await page.command('Emulation.clearDeviceMetricsOverride'); }
