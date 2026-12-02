@@ -1,4 +1,4 @@
-import { CONSUMER_ACCESSIBILITY_FIXED_BASIS } from '../legal/consumer-basis.js';
+import { CONSUMER_ACCESSIBILITY_FIXED_BASIS, CONSUMER_CITATION_ARTICLES } from '../legal/consumer-basis.js';
 import {
   ANSWER_LABELS, compareItemIds, describeEvidenceElement, formatLocalInstant, layHint, withArticle,
 } from './lay-review.js';
@@ -57,7 +57,7 @@ function automaticText(target) {
   return sentence(layHint(target)) || GENERIC_AUTOMATIC_FINDING;
 }
 
-function lowerFirst(value) {
+export function lowerFirst(value) {
   return value ? `${value.charAt(0).toLocaleLowerCase('pt-BR')}${value.slice(1)}` : value;
 }
 
@@ -247,9 +247,18 @@ function tabReadingEntryFinding({ item, occurrences, model, timezone, evidenceBy
   return finding;
 }
 
+/**
+ * Fundamento da citação: os artigos do CDC combinados (c/c) com o item da norma. A constatação técnica
+ * só ganha força num ofício quando diz qual dever legal a norma concretiza; os artigos vêm da constante
+ * única de `consumer-basis.js`, a mesma nos dois parágrafos abaixo.
+ */
+function citationBasis(item) {
+  return `o ${CONSUMER_CITATION_ARTICLES}, c/c o item ${item.id} (${item.title}, requisito) da ABNT NBR 17225:2025`;
+}
+
 /** Parágrafo pronto para citação; quem usa confere e adapta. */
 export function citationParagraph({ item, finding }) {
-  const norm = `Situação em desacordo com o item ${item.id} (${item.title}, requisito) da ABNT NBR 17225:2025.`;
+  const norm = `Situação em desacordo com ${citationBasis(item)}.`;
   if (finding.source === 'human') {
     const where = finding.element ? ` Elemento: ${finding.element}.` : '';
     return `Em ${finding.observedAtLabel}, foi auditada a página ${finding.pageUrl}. Em revisão humana registrada por ${finding.evaluator} em ${finding.decidedAtLabel}, ` +
@@ -324,7 +333,7 @@ export function consolidatedCitationParagraph({ item, findings }) {
   const list = (Array.isArray(findings) ? findings : []).filter(finding => finding && typeof finding === 'object');
   if (!list.length) return '';
   const sharedContext = new Set(list.map(contextOf)).size === 1;
-  const norm = `o item ${item.id} (${item.title}, requisito) da ABNT NBR 17225:2025`;
+  const norm = citationBasis(item);
   const counted = list.length === 1 ? 'foi constatada 1 ocorrência' : `foram constatadas ${list.length} ocorrências`;
   const head = sharedContext
     ? `Em ${list[0].observedAtLabel}, na página ${list[0].pageUrl}, ${counted} em desacordo com ${norm}:`

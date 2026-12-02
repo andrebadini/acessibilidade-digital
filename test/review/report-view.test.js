@@ -1787,7 +1787,7 @@ test('item com quatro constatações: um único texto para citação, abrangendo
   assert.equal(block.querySelector('[data-findings-citation]'), citations[0]);
   assert.equal(block.querySelector('[data-findings-copy]'), copyButtons[0]);
   for (const name of ['Saúde', 'Educação', 'Tributos', 'Ouvidoria']) assert.ok(citations[0].textContent.includes(`“${name}”`), name);
-  assert.match(citations[0].textContent, /foram constatadas 4 ocorrências em desacordo com o item 5\.1\.1 \(Indicador de foco visível, requisito\) da ABNT NBR 17225:2025/u);
+  assert.match(citations[0].textContent, /foram constatadas 4 ocorrências em desacordo com o art\. 6º, III e parágrafo único; art\. 7º, caput; e art\. 39, VIII, da Lei nº 8\.078\/1990, c\/c o item 5\.1\.1 \(Indicador de foco visível, requisito\) da ABNT NBR 17225:2025/u);
   assert.equal((citations[0].textContent.match(/verificação automática da ferramenta Audita Acessibilidade/gu) ?? []).length, 1);
   assert.doesNotMatch(citations[0].textContent, /SHA-256|Evidência|ev-control|ev-full/u, 'o texto para citação não traz IDs internos nem impressões digitais');
   const copied = await clickCopy(copyButtons[0]);
