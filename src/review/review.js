@@ -42,6 +42,10 @@ import { describeExportDelivery, exportDeliveryText } from '../export/export-out
 const list = document.querySelector('#review-list');
 const reportRoot = document.querySelector('#report-root');
 const reviewControls = document.querySelector('.review-controls');
+// Nome da pessoa avaliadora (1.2.1): bloco próprio, levado para logo acima de "Baixar relatório" a cada
+// montagem. É sempre o MESMO nó (o do HTML), então o nome digitado não se perde quando o relatório é
+// remontado depois de uma resposta.
+const evaluatorField = document.querySelector('[data-review-evaluator-field]');
 const status = document.querySelector('#review-status');
 const evaluator = document.querySelector('#review-evaluator');
 const returnToPage = document.querySelector('#return-to-page');
@@ -634,7 +638,10 @@ function modelLookups(model) {
 function mountReportView(view) {
   const previousTarget = reportRoot.querySelector('[data-review-controls-target]');
   const focused = document.activeElement;
-  const restoreFocus = focused && (list.contains(focused) || reviewControls.contains(focused));
+  const restoreFocus = focused && (list.contains(focused) || reviewControls.contains(focused) || evaluatorField.contains(focused));
+  // Mover o campo tira o foco dele; o cursor de quem está digitando o nome volta para o mesmo lugar.
+  const caret = focused === evaluator
+    ? [evaluator.selectionStart, evaluator.selectionEnd, evaluator.selectionDirection ?? 'none'] : null;
   const report = renderReportView({
     view, document, onExport: options => { void requestExport(options); },
     onHighlightIntent: reportSessionState === 'result' ? value => {
@@ -648,7 +655,16 @@ function mountReportView(view) {
   // Keep the actual forms: notes, pending buttons and their handlers are not rebuilt.
   reviewTarget.parentElement.insertBefore(reviewControls, reviewTarget);
   reviewTarget.append(list);
+  // O nome vem antes de "Baixar relatório", logo depois do cabeçalho: é o primeiro dado que a pessoa
+  // informa e vai junto de cada resposta (e do texto para citação das revisões humanas).
+  const executiveActions = report.querySelector('[data-report-executive-actions]');
+  if (executiveActions?.parentElement) executiveActions.parentElement.insertBefore(evaluatorField, executiveActions);
+  else report.prepend(evaluatorField);
   reportRoot.replaceChildren(report);
+  // Só com o relatório montado: durante "Carregando a auditoria." e nos estados de erro o nome e os
+  // botões ficam ocultos, porque não há relatório a que eles se refiram.
+  evaluatorField.hidden = false;
+  reviewControls.hidden = false;
   evidenceAnchorById = new Map(view.technicalEvidence.map((evidence, index) =>
     [evidence.evidenceId, `report-evidence-${index + 1}`]));
   reportViewLimitations = view.executive.limitations;
@@ -658,6 +674,9 @@ function mountReportView(view) {
   });
   refreshAllReportHighlightControls();
   if (restoreFocus) focused.focus({ preventScroll: true });
+  if (caret && document.activeElement === evaluator) {
+    try { evaluator.setSelectionRange(...caret); } catch { /* campo sem seleção: o foco basta */ }
+  }
 }
 
 async function refreshCommittedReport(committed) {

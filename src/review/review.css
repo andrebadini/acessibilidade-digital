@@ -255,12 +255,16 @@ td.num,th.num,.num{text-align:right;font-variant-numeric:tabular-nums}
 
 /* --- Campo e controles da revisão ------------------------------------------------------------- */
 .review-controls { display: grid; gap: 12px; margin: 16px 0; padding: 16px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-m); }
-.review-controls__field { display: grid; gap: 4px; max-width: 40rem; }
-.review-controls label { font-weight: 700; }
-.review-controls__hint { margin: 0; font-size: 13px; color: var(--ink-2); }
-.review-controls input { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--surface); color: var(--ink); }
-.review-controls input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-.review-controls input:user-invalid { border-color: var(--fail); }
+/* Nome da pessoa avaliadora (1.2.1): bloco próprio, logo acima de "Baixar relatório". Os dois blocos só
+   aparecem com o relatório montado; `display` acima venceria o `hidden` do HTML sem esta regra. */
+.review-evaluator { display: grid; gap: 4px; margin: 16px 0; padding: 16px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-m); }
+.review-controls[hidden], .review-evaluator[hidden] { display: none; }
+.review-evaluator > * { max-width: 40rem; }
+.review-evaluator label { font-weight: 700; }
+.review-evaluator__hint { margin: 0; font-size: 13px; color: var(--ink-2); }
+.review-evaluator input { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--surface); color: var(--ink); }
+.review-evaluator input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.review-evaluator input:user-invalid { border-color: var(--fail); }
 .review-controls__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .review-controls__actions .danger-action { border-color: var(--fail); color: var(--fail); background: var(--surface); }
 .review-controls__actions .danger-action:hover:not(:disabled) { background: var(--fail-bg); border-color: var(--fail); }
@@ -499,7 +503,7 @@ dialog:not([open]) { display: none; }
 @media (max-width: 32rem) {
   main { padding: 12px; }
   .lay-header, .lay-tab-reading { padding: 16px; }
-  .review-controls { padding: 14px; }
+  .review-controls, .review-evaluator { padding: 14px; }
   .lay-card { padding: 0 12px; }
   .lay-q { font-size: 17px; }
   .review-controls__actions button, .dialog-actions button { flex: 1 1 100%; }
@@ -507,7 +511,7 @@ dialog:not([open]) { display: none; }
 }
 
 @media print {
-  .report-actions, .section-nav, .guided-review, .review-controls, #review-list, .evidence-gallery, .highlight-control, .button, [data-screen-only], .screen-only, .lay-header, .lay-part, #review-status, .review-page-title { display: none !important; }
+  .report-actions, .section-nav, .guided-review, .review-controls, .review-evaluator, #review-list, .evidence-gallery, .highlight-control, .button, [data-screen-only], .screen-only, .lay-header, .lay-part, #review-status, .review-page-title { display: none !important; }
   body, :root { background: #fff; color: #0f1b2d; }
   .report-section { box-shadow: none; border: 0; padding: 0; }
   .finding-card, .suspect-card, .priority, .example, .map-figure, tr { break-inside: avoid; }
@@ -515,7 +519,7 @@ dialog:not([open]) { display: none; }
   .matrix-summary td, .matrix-summary th, .matrix-failed td, .matrix-failed th, .columns-list li, thead th { overflow-wrap: normal; }
 }
 @media (forced-colors: active) {
-  button, input, textarea, .review-controls, .lay-card, .lay-header, .lay-tab-reading, dialog, .report-section, .kpi, .finding-card, .suspect-card, .pill, .impact, .lay-badge, .lay-answered, .section-nav a, th, td { border-color: CanvasText; }
+  button, input, textarea, .review-controls, .review-evaluator, .lay-card, .lay-header, .lay-tab-reading, dialog, .report-section, .kpi, .finding-card, .suspect-card, .pill, .impact, .lay-badge, .lay-answered, .section-nav a, th, td { border-color: CanvasText; }
   .lay-card[open] { outline: 2px solid Highlight; }
   .report-actions button { background: Canvas; color: CanvasText; border-color: ButtonText; }
   .report-actions button[disabled] { color: GrayText; border-color: GrayText; }
