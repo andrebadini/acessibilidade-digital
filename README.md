@@ -80,7 +80,7 @@
 | 🔁 **Leitura por Tab** | Percurso guiado pela sequência de foco, com ou sem áudio (voz instalada no computador, sem vozes on-line). |
 | 📋 **Constatações por item da ABNT** | Um cartão por item da norma com falha ou alerta: o que foi encontrado, quem é afetado, como corrigir, até três elementos de exemplo e um texto pronto para citação. A **Matriz ABNT NBR 17225** mostra a situação dos 146 itens. |
 | 👥 **Personas** | Simulações de leitor de tela, acromatopsia e navegação por teclado. |
-| 📦 **Exportação** | Um botão por formato (**Baixar PDF**, **Baixar HTML**, **Baixar planilha (CSV)**, **Baixar dados (JSON)**) e **Baixar todos os formatos**, com uma linha por arquivo dizendo o resultado. O CSV (`audita-occurrences-v4`) traz todas as ocorrências; o JSON é o registro técnico completo. |
+| 📦 **Exportação** | Um botão por formato (**Baixar PDF**, **Baixar HTML**, **Baixar planilha (CSV)**, **Baixar dados (JSON)**) e **Baixar todos os formatos**, com uma linha por arquivo dizendo o resultado. **Baixar texto das constatações (TXT)** baixa o texto para citação de cada desconformidade, com remissão ao cartão (item 3.N) do relatório. O CSV (`audita-occurrences-v4`) traz todas as ocorrências; o JSON é o registro técnico completo. |
 
 O motor combina regras próprias com o [axe-core](https://github.com/dequelabs/axe-core), empacotado na extensão (sem
 código remoto).

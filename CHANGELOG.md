@@ -5,6 +5,16 @@ cada versão de produção estão em [`docs/releases/`](docs/releases/) e os pac
 [Releases](https://github.com/andrebadini/acessibilidade-digital/releases). Registros internos de QA e de revisão
 citados nas versões antigas foram retirados da árvore de trabalho ao abrir o código e continuam no histórico do Git.
 
+**Versão 1.2.1 — texto das constatações para baixar, fundamento do CDC e download que não falha depois de
+responder.** O relatório ganha o botão **Baixar texto das constatações (TXT)**: um arquivo de texto com o texto para
+citação de cada desconformidade, cada parágrafo começando por "Conforme item 3.N do Relatório de acessibilidade
+digital…"; os cartões da seção 3 passam a mostrar esse número (**Item 3.N do relatório**) na tela, no HTML e no PDF. O
+texto para citação cita o art. 6º, III e parágrafo único, o art. 7º, caput, e o art. 39, VIII, da Lei nº 8.078/1990,
+c/c o item da ABNT. Na Leitura por Tab, a sugestão do que o elemento deveria dizer é registrada como "…, ou similar".
+O campo **Nome da pessoa avaliadora** fica acima de **Baixar relatório** e só aparece com o relatório carregado. Um
+download pedido logo depois de responder uma verificação não falha mais, e toda falha de download diz o formato, a
+etapa, o motivo e o que fazer. Veja as [notas da 1.2.1](docs/releases/1.2.1.md).
+
 **Versão 1.2.0 — relatório curto e visual, tema escuro e análises mais confiáveis.** O HTML, o PDF e o relatório
 dentro da extensão seguem a mesma estrutura objetiva (resumo, o que corrigir primeiro, constatações por item da ABNT,
 revisão humana, mapas, matriz e método): na página de teste, o PDF caiu de 125 para 11 páginas. Saíram dos relatórios

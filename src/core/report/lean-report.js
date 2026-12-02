@@ -14,7 +14,7 @@ import { IMPACT_LABELS } from './impact-labels.js';
 import { EVIDENCE_TREATMENTS_V1, GUIDED_REVIEW_TREATMENT_V1, EVIDENCE_FICHE_TREATMENT_V1 } from './evidence-treatment.js';
 import { evidenceCaptureSize, evidenceHighlight } from './evidence-highlight.js';
 import { EVIDENCE_CROP_PAGE_ORIGIN_ARIA, evidenceMediaParts, integralCropSource, elementCropSource } from './evidence-crop.js';
-import { TAB_READING_QUESTION, TAB_READING_SECTION_TITLE } from './tab-reading-text.js';
+import { TAB_READING_QUESTION, TAB_READING_SECTION_TITLE, tabReadingShouldSayText } from './tab-reading-text.js';
 import { decodePngDataUrl } from '../evidence/png.js';
 import { ANSWER_LABELS, compareItemIds, describeEvidenceElement, formatLocalInstant } from './lay-review.js';
 import { consolidatedCitationParagraph, GENERIC_AUTOMATIC_FINDING, scoreboardSentence } from './findings-board.js';
@@ -36,6 +36,10 @@ export const LEAN_SECTION_TITLES = Object.freeze([
   'Matriz ABNT NBR 17225',
   'Método e limites',
 ]);
+// Número da seção "Constatações por item da ABNT" (o índice 2 acima, contado a partir de 1). Os cartões
+// de "Não conformidades e alertas" são numerados 3.1, 3.2, … a partir dele: é a remissão que o texto
+// das constatações (TXT) usa para apontar o cartão no HTML/PDF da mesma auditoria.
+export const LEAN_FINDINGS_SECTION_NUMBER = LEAN_SECTION_TITLES.indexOf('Constatações por item da ABNT') + 1;
 export const LEAN_SECTION_NAV_LABELS = Object.freeze([
   'Resumo', 'Corrigir primeiro', 'Constatações', 'Revisão humana', 'Mapas', 'Matriz ABNT', 'Método',
 ]);
@@ -305,6 +309,9 @@ export function projectLeanReport(view) {
   const sortCards = (left, right) => (left.itemId === NO_ITEM) - (right.itemId === NO_ITEM) || compareItemIds(left.itemId, right.itemId);
   const findings = cards.filter(card => ['failed', 'alerts'].includes(card.result))
     .sort((left, right) => (left.result === 'failed' ? 0 : 1) - (right.result === 'failed' ? 0 : 1) || sortCards(left, right));
+  // Número de cada cartão dentro da seção 3, na ordem em que aparecem (3.1, 3.2, …). Não é o item da
+  // ABNT (5.2.1 etc.): é o endereço do cartão neste relatório, igual na tela, no HTML e no PDF.
+  for (const [index, card] of findings.entries()) card.reportItemRef = `${LEAN_FINDINGS_SECTION_NUMBER}.${index + 1}`;
   const suspects = cards.filter(card => card.result === 'humanReview').sort(sortCards);
   // Um item pode ter uma verificação atendida e outra com falha (por exemplo, duas regras no mesmo item).
   // O positivo continua na lista — é o que o indicador "Resultados positivos" conta —, mas com a nota de
@@ -604,9 +611,14 @@ function impactChart(impacts) {
 // Seções
 // ------------------------------------------------------------------------------------------------
 
+/** "Página avaliada" do cabeçalho; o texto das constatações (TXT) repete exatamente este valor. */
+export function leanHeaderPageText(header) {
+  return header.pageCount > 1 ? `${header.url} e mais ${plural(header.pageCount - 1, 'página', 'páginas')}` : header.url;
+}
+
 function headerTree(data, mode) {
   const facts = [
-    ['Página avaliada', data.header.pageCount > 1 ? `${data.header.url} e mais ${plural(data.header.pageCount - 1, 'página', 'páginas')}` : data.header.url],
+    ['Página avaliada', leanHeaderPageText(data.header)],
     ['Data da auditoria', data.header.completedAtLabel],
     ['Versão da extensão que realizou a auditoria', data.header.extensionVersion],
     ['Estado da auditoria', data.header.statusLabel],
@@ -683,6 +695,7 @@ function findingCardTree(card, view, options) {
   return h('article', { class: `finding-card finding-card--${card.result}`, id: itemAnchor(card.itemId), 'data-report-item-card': card.itemId, 'data-result': card.result, 'data-page-occurrences': card.pageOccurrences, tabindex: '-1' },
     h('h4', { class: 'finding-card__title' }, card.itemId === NO_ITEM ? card.title : h('span', {}, h('span', { class: 'finding-card__item' }, card.itemId), ` ${card.title}`)),
     h('p', { class: 'pill-row', 'data-report-card-pills': '' },
+      card.reportItemRef ? pill('ref', `Item ${card.reportItemRef} do relatório`, { 'data-report-item-ref': card.reportItemRef }) : null,
       resultPill(card.result), impactBadge(card.impact),
       pill('item', card.itemId === NO_ITEM ? 'Sem item ABNT associado' : `ABNT ${card.itemId}`),
       card.wcag.length ? pill('wcag', `WCAG ${card.wcag.join(', ')}`) : null,
@@ -783,7 +796,7 @@ function reviewTree(data, view, options) {
           h('td', {}, `Tab ${row.number}`),
           h('td', {}, h('figure', { class: 'review-thumb-figure' }, tabThumb(row),
             h('figcaption', {}, row.name ? `${row.kind ?? 'elemento'} “${row.name}”` : `${row.kind ?? 'elemento'} sem nome`))),
-          answerCell({ answer: row.answerLabel ?? row.answer, answerKey: row.answer, note: row.note ? `O que deveria dizer: “${row.note}”` : '' }),
+          answerCell({ answer: row.answerLabel ?? row.answer, answerKey: row.answer, note: tabReadingShouldSayText(row.note) }),
           h('td', {}, [row.evaluator, row.decidedAtLabel].filter(Boolean).join(', '))))))),
     review.tabFinding && review.tabRows.some(row => row.answer === 'não conforme')
       ? h('p', { class: 'tab-finding', 'data-report-tab-reading-finding': '' }, h('strong', {}, 'Constatação da leitura por Tab: '), review.tabFinding) : null) : null;

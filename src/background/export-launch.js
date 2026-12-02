@@ -42,7 +42,18 @@ const launchKey = auditId => `audita:export-launch:v1:${auditId}`;
 const indexKey = tabId => `audita:export-launch-tab:v1:${tabId}`;
 const sessionKey = id => `audita:export-session:v1:${id}`;
 
+// Quantas vezes o pedido relê a auditoria quando uma resposta gravada ao mesmo tempo muda a revisão.
+const EXPORT_REVISION_ROUNDS = 4;
+
 function fail(code) { return Object.freeze({ ok: false, code }); }
+// O armazenamento marca a revisão superada com o código `AUDIT_REVISION_CONFLICT` (o mesmo que o worker
+// usa para repetir a gravação de uma resposta); a leitura é defensiva porque o erro vem de outra camada.
+function revisionConflict(error) {
+  try {
+    const descriptor = error && typeof error === 'object' ? Object.getOwnPropertyDescriptor(error, 'code') : undefined;
+    return descriptor !== undefined && Object.hasOwn(descriptor, 'value') && descriptor.value === 'AUDIT_REVISION_CONFLICT';
+  } catch { return false; }
+}
 function safeId(value) { return Number.isSafeInteger(value) && value >= 0; }
 function ownDataDescriptor(value, key, optional = false) {
   try {
@@ -229,29 +240,55 @@ export function createExportLaunchAuthority(raw) {
     const authorization = await input.reportLaunch.authorizeExport({ auditId, sessionCapabilityId, sender });
     if (!authorization?.ok) return fail(authorization?.code === 'CONTEXT_DENIED' ? 'CONTEXT_DENIED' : 'REPORT_EXPORT_DENIED');
     return serialize(input.sessionArea, auditId, async () => {
-      const active = await getLaunch(auditId);
-      if (active && !['terminal','revoked'].includes(active.state) && active.expiresAt > readEpoch(input.epochNow)) {
-        // Uma tentativa que já falhou (a página de exportação gravou a falha e soltou a exclusividade, sem
-        // recibo) não avisa o worker e fica com a aba aberta em segundo plano. Sem isto, um novo pedido era
-        // recusado como "em andamento" por até 15 minutos.
-        if (!await attemptAbandoned(active) || !await revoke(active)) return fail('EXPORT_ALREADY_ACTIVE');
-      }
-      const snapshot = await input.auditStore.getAuditSnapshot(auditId);
-      if (!snapshot || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 1) return fail('EXPORT_REVISION_DENIED');
+      try {
+        const active = await getLaunch(auditId);
+        if (active && !['terminal','revoked'].includes(active.state) && active.expiresAt > readEpoch(input.epochNow)) {
+          // Uma tentativa que já falhou (a página de exportação gravou a falha e soltou a exclusividade, sem
+          // recibo) não avisa o worker e fica com a aba aberta em segundo plano. Sem isto, um novo pedido era
+          // recusado como "em andamento" por até 15 minutos.
+          if (!await attemptAbandoned(active) || !await revoke(active)) return fail('EXPORT_ALREADY_ACTIVE');
+        }
+      } catch { return fail('EXPORT_STORAGE_FAILED'); }
+      // Uma resposta da verificação guiada gravada entre a leitura do snapshot e a reserva da exclusividade
+      // muda a revisão: a reserva era recusada com exceção, o pedido inteiro caía como "worker indisponível"
+      // e a tela dizia só "Não foi possível gerar o relatório atualizado.". A revisão nova é a que deve ser
+      // exportada, então o pedido relê o snapshot e tenta de novo, num número limitado de vezes.
+      let snapshot = null;
+      let lease = null;
+      let leaseNow = null;
       const ownerSeed = `export:${auditId}:pending`;
-      const leaseNow = input.modelNow();
-      const lease = await input.auditStore.acquireExportLease(auditId, snapshot.capability, { ownerId: ownerSeed, now: leaseNow });
-      if (!lease?.acquired) return fail('EXPORT_LEASE_DENIED');
-      if (!Number.isSafeInteger(lease.exportAttempt) || lease.exportAttempt < 1 || lease.revision !== snapshot.revision) {
-        await input.auditStore.releaseExportLease(auditId, { ownerId: ownerSeed, now: leaseNow }).catch(() => false);
-        return fail('EXPORT_LEASE_DENIED');
+      for (let round = 0; round < EXPORT_REVISION_ROUNDS && lease === null; round += 1) {
+        try { snapshot = await input.auditStore.getAuditSnapshot(auditId); }
+        catch { return fail('EXPORT_STORAGE_FAILED'); }
+        if (!snapshot || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 1) return fail('EXPORT_REVISION_DENIED');
+        leaseNow = input.modelNow();
+        let acquired;
+        try {
+          acquired = await input.auditStore.acquireExportLease(auditId, snapshot.capability, { ownerId: ownerSeed, now: leaseNow });
+        } catch (error) {
+          if (revisionConflict(error)) continue;
+          return fail('EXPORT_STORAGE_FAILED');
+        }
+        if (!acquired?.acquired) return fail('EXPORT_LEASE_DENIED');
+        if (!Number.isSafeInteger(acquired.exportAttempt) || acquired.exportAttempt < 1 || acquired.revision !== snapshot.revision) {
+          await input.auditStore.releaseExportLease(auditId, { ownerId: ownerSeed, now: leaseNow }).catch(() => false);
+          return fail('EXPORT_LEASE_DENIED');
+        }
+        try {
+          await input.auditStore.setRetentionIntent(auditId, snapshot.capability, {
+            now: leaseNow, deleteAfterCompleteExport,
+          });
+        } catch (error) {
+          await input.auditStore.releaseExportLease(auditId, { ownerId: ownerSeed, now: leaseNow }).catch(() => false);
+          if (revisionConflict(error)) continue;
+          return fail('EXPORT_STORAGE_FAILED');
+        }
+        lease = acquired;
       }
+      if (lease === null) return fail('EXPORT_REVISION_CHANGED');
       const attemptId = String(lease.exportAttempt);
       let ownedTabId = null;
       try {
-        await input.auditStore.setRetentionIntent(auditId, snapshot.capability, {
-          now: leaseNow, deleteAfterCompleteExport,
-        });
         const tab = await input.chromeApi.tabs.create({ url: 'about:blank', active: false, windowId: authorization.windowId });
         if (!safeId(tab?.id) || tab.windowId !== authorization.windowId) throw new Error('EXPORT_OPEN_FAILED');
         ownedTabId = tab.id;

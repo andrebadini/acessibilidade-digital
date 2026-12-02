@@ -23,7 +23,9 @@ import {
 } from './evidence-crop.js';
 import { marksCropSvg, reviewMarksRecords } from './review-marks-presentation.js';
 import { GUIDED_REVIEW_TREATMENT_V1 } from './evidence-treatment.js';
-import { TAB_READING_INTRO, TAB_READING_QUESTION, TAB_READING_SECTION_TITLE } from './tab-reading-text.js';
+import {
+  TAB_READING_INTRO, TAB_READING_QUESTION, TAB_READING_SECTION_TITLE, TAB_READING_SHOULD_SAY_LABEL, tabReadingShouldSayQuote,
+} from './tab-reading-text.js';
 import { projectTabReading } from './tab-reading-plan.js';
 import { buildLeanReportTree, createLeanImageRegistry, leanTreeToHtml, LEAN_REPORT_TITLE } from './lean-report.js';
 
@@ -200,7 +202,7 @@ function reportTabReadingHtml(tab, model) {
     // técnico que ela veio substituir.
     const decision = [escapeHtml(row.answerLabel ?? row.answer), row.evaluator ? escapeHtml(row.evaluator) : '', row.decidedAtLabel ? escapeHtml(row.decidedAtLabel) : '']
       .filter(Boolean).join(' · ');
-    return `<tr data-tab-reading-row="${escapeHtml(row.occurrenceId)}" data-tab-reading-answer="${escapeHtml(row.answer)}"><td><figure class="marks-crop">${media}</figure></td><td>${escapeHtml(`Tab ${row.number} · ${row.kind ?? 'elemento'}`)}</td><td>${escapeHtml(row.name ? `“${row.name}”` : 'Sem nome acessível')}<br>${escapeHtml(row.kind ?? 'elemento')}</td><td>${escapeHtml(row.announcement ?? 'Prévia não disponível')}</td><td><p>${escapeHtml(TAB_READING_QUESTION)}</p><p>${decision}</p>${row.note ? `<p><strong>O que deveria dizer:</strong> ${escapeHtml(row.note)}</p>` : ''}</td></tr>`;
+    return `<tr data-tab-reading-row="${escapeHtml(row.occurrenceId)}" data-tab-reading-answer="${escapeHtml(row.answer)}"><td><figure class="marks-crop">${media}</figure></td><td>${escapeHtml(`Tab ${row.number} · ${row.kind ?? 'elemento'}`)}</td><td>${escapeHtml(row.name ? `“${row.name}”` : 'Sem nome acessível')}<br>${escapeHtml(row.kind ?? 'elemento')}</td><td>${escapeHtml(row.announcement ?? 'Prévia não disponível')}</td><td><p>${escapeHtml(TAB_READING_QUESTION)}</p><p>${decision}</p>${tabReadingShouldSayQuote(row.note) ? `<p><strong>${escapeHtml(TAB_READING_SHOULD_SAY_LABEL)}:</strong> ${escapeHtml(tabReadingShouldSayQuote(row.note))}.</p>` : ''}</td></tr>`;
   }).join('');
   const table = rows.length === 0 ? '<p>Nenhuma resposta foi registrada na leitura por Tab desta auditoria.</p>'
     : `<div class="matrix-scroll" role="region" aria-label="Respostas registradas na leitura por Tab" tabindex="0"><table><caption>Leitura por Tab: ${escapeHtml(`${progress.answered} de ${progress.total} pontos conferidos`)}</caption><thead><tr><th scope="col">Imagem do elemento</th><th scope="col">Ordem / elemento</th><th scope="col">Nome e função</th><th scope="col">Anúncio estimado</th><th scope="col">Pergunta e resposta</th></tr></thead><tbody>${answers}</tbody></table></div>`;

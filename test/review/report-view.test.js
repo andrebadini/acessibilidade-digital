@@ -1787,7 +1787,7 @@ test('item com quatro constatações: um único texto para citação, abrangendo
   assert.equal(block.querySelector('[data-findings-citation]'), citations[0]);
   assert.equal(block.querySelector('[data-findings-copy]'), copyButtons[0]);
   for (const name of ['Saúde', 'Educação', 'Tributos', 'Ouvidoria']) assert.ok(citations[0].textContent.includes(`“${name}”`), name);
-  assert.match(citations[0].textContent, /foram constatadas 4 ocorrências em desacordo com o item 5\.1\.1 \(Indicador de foco visível, requisito\) da ABNT NBR 17225:2025/u);
+  assert.match(citations[0].textContent, /foram constatadas 4 ocorrências em desacordo com o art\. 6º, III e parágrafo único; art\. 7º, caput; e art\. 39, VIII, da Lei nº 8\.078\/1990, c\/c o item 5\.1\.1 \(Indicador de foco visível, requisito\) da ABNT NBR 17225:2025/u);
   assert.equal((citations[0].textContent.match(/verificação automática da ferramenta Audita Acessibilidade/gu) ?? []).length, 1);
   assert.doesNotMatch(citations[0].textContent, /SHA-256|Evidência|ev-control|ev-full/u, 'o texto para citação não traz IDs internos nem impressões digitais');
   const copied = await clickCopy(copyButtons[0]);
@@ -1822,3 +1822,77 @@ test('a exportação entregue traz o MESMO texto consolidado por item, também n
 function escapeForAssertion(value) {
   return value.replace(/&/gu, '&amp;').replace(/</gu, '&lt;').replace(/>/gu, '&gt;').replace(/"/gu, '&quot;');
 }
+
+// 1.2.1: o botão do texto das constatações fica em “Baixar relatório”, no padrão das outras opções, e
+// baixa o texto montado dos MESMOS cartões desta tela.
+async function clickCitationDownload(button) {
+  const created = [];
+  const originals = { create: URL.createObjectURL, revoke: URL.revokeObjectURL, setTimeout: globalThis.setTimeout };
+  URL.createObjectURL = blob => { created.push(blob); return `blob:teste-${created.length}`; };
+  URL.revokeObjectURL = () => {};
+  globalThis.setTimeout = () => 0;
+  try { button.click(); } finally {
+    URL.createObjectURL = originals.create; URL.revokeObjectURL = originals.revoke; globalThis.setTimeout = originals.setTimeout;
+  }
+  return Promise.all(created.map(async blob => ({ type: blob.type, text: await blob.text() })));
+}
+
+test('“Baixar texto das constatações (TXT)” fica junto dos formatos e baixa um parágrafo por cartão com citação', async () => {
+  const { view } = await boardView({ findings: true });
+  const calls = [];
+  const root = renderReportView({ view, document: new Document(), onExport: options => calls.push(options) });
+  const group = root.querySelector('[data-report-export-formats]');
+  const option = group.querySelector('[data-report-citation-text-option]');
+  assert.ok(option, 'a opção fica no grupo “Baixar relatório”');
+  assert.equal(option.getAttribute('class'), 'export-format-option');
+  const button = option.querySelector('button[data-report-citation-text-download]');
+  assert.equal(button.textContent, 'Baixar texto das constatações (TXT)');
+  assert.notEqual(button.disabled, true);
+  const help = root.querySelector(`[id="${button.getAttribute('aria-describedby')}"]`);
+  assert.equal(help.textContent, 'Texto para citação de cada desconformidade, para colar em ofício, notificação ou auto.');
+  const result = option.querySelector('[data-report-citation-text-result]');
+  assert.equal(result.getAttribute('aria-live'), 'polite');
+  // Não é um quinto formato da exportação do worker.
+  assert.equal(root.querySelectorAll('button[data-report-export-format]').length, 4);
+  const files = await clickCitationDownload(button);
+  assert.deepEqual(calls, [], 'o TXT não passa pela exportação do worker');
+  assert.equal(files.length, 1);
+  assert.equal(files[0].type, 'text/plain;charset=utf-8');
+  const cards = root.querySelectorAll('[data-report-item-card]').filter(card => card.querySelector('[data-findings-citation]'));
+  const paragraphs = files[0].text.trimEnd().split('\n\n').slice(1);
+  assert.equal(paragraphs.length, cards.length);
+  for (const [index, card] of cards.entries()) {
+    const ref = card.querySelector('[data-report-item-ref]').getAttribute('data-report-item-ref');
+    const citation = card.querySelector('[data-findings-citation]').textContent;
+    assert.equal(paragraphs[index], `Conforme item ${ref} do Relatório de acessibilidade digital gerado pela ferramenta Audita Acessibilidade, ${citation.charAt(0).toLocaleLowerCase('pt-BR')}${citation.slice(1)}`);
+  }
+  assert.match(files[0].text, /^Constatações de desconformidade — texto para citação\nRelatório de acessibilidade digital — Audita Acessibilidade /u);
+  assert.match(result.textContent, /^Download do texto iniciado, com \d+ constataç(ão|ões)\. Confira a pasta de downloads do navegador\.$/u);
+});
+
+test('a pílula “Item 3.N do relatório” abre a linha de pílulas de cada cartão de não conformidade da tela', async () => {
+  const { view } = await boardView({ findings: true });
+  const root = renderReportView({ view, document: new Document(), onExport() {} });
+  const cards = root.querySelector('[data-report-findings]').querySelectorAll('[data-report-item-card]');
+  assert.ok(cards.length > 0);
+  for (const [index, card] of cards.entries()) {
+    const first = card.querySelector('[data-report-card-pills]').children[0];
+    assert.equal(first.getAttribute('data-report-item-ref'), `3.${index + 1}`);
+    assert.equal(first.textContent, `Item 3.${index + 1} do relatório`);
+  }
+  // Suspeitas e resultados positivos não são numerados.
+  assert.equal(root.querySelectorAll('[data-report-item-ref]').length, cards.length);
+});
+
+test('sem desconformidade com texto para citação, o botão do TXT fica desabilitado com o motivo visível', async () => {
+  const { model, summary } = await fixture();
+  const view = structuredClone(buildReportView({ model, summary, modelRevision: 1, modelHash: model.integrity.canonicalModelHash }));
+  view.findingsBoard.groups.notMet = [];
+  const root = renderReportView({ view: deepFreeze(view), document: new Document(), onExport() {} });
+  const button = root.querySelector('button[data-report-citation-text-download]');
+  assert.equal(button.disabled, true);
+  assert.equal(button.getAttribute('aria-disabled'), 'true');
+  const reason = root.querySelector('[data-report-citation-text-unavailable]');
+  assert.equal(reason.textContent, 'Nenhuma desconformidade com texto para citação nesta auditoria.');
+  assert.match(button.getAttribute('aria-describedby'), /export-citation-text-unavailable/u);
+});

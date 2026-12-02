@@ -19,6 +19,30 @@ export const TAB_READING_ANSWERS = Object.freeze([
 ]);
 
 /**
+ * “O que deveria dizer” (1.2.1): a sugestão da pessoa é UMA forma possível de anunciar o elemento, não
+ * a única. Registrá-la seca (“Abrir menu”) tornava o relatório taxativo demais — “Menu”, “Abrir o menu
+ * principal” resolveriam igualmente. Por isso todo lugar que a mostra (texto para citação, tabela da
+ * revisão, HTML e a linha “respondido” na tela) diz `“…”, ou similar.`, com a frase montada só aqui.
+ */
+export const TAB_READING_SHOULD_SAY_LABEL = 'O que deveria dizer';
+export const TAB_READING_SHOULD_SAY_HINT = 'Escreva uma sugestão; o relatório registra como “…, ou similar”.';
+
+/** A sugestão entre aspas seguida de “, ou similar”, sem a frase de abertura; vazio sem sugestão. */
+export function tabReadingShouldSayQuote(note) {
+  const text = typeof note === 'string' ? note.replace(/\s+/gu, ' ').trim() : '';
+  // O ponto final da pessoa sai de dentro das aspas (senão ficaria “Abrir menu.”, ou similar.); as
+  // reticências ("...") e os sinais ? ! … ficam, porque fazem parte do que ela quis registrar.
+  const bare = text.replace(/(?<!\.)\.$/u, '').trimEnd();
+  return bare ? `“${bare}”, ou similar` : '';
+}
+
+/** `O que deveria dizer: “…”, ou similar.` — a frase inteira; vazio quando a pessoa não escreveu nada. */
+export function tabReadingShouldSayText(note) {
+  const quote = tabReadingShouldSayQuote(note);
+  return quote ? `${TAB_READING_SHOULD_SAY_LABEL}: ${quote}.` : '';
+}
+
+/**
  * O que a pessoa lê depois de responder, com as palavras da própria pergunta.
  *
  * É a frase que a caixa colorida da verificação guiada mostra e a que a linha da seção no arquivo

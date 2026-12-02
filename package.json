@@ -1,6 +1,6 @@
 {
   "name": "audita-acessibilidade",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Extensão do Chrome que audita a acessibilidade de páginas web conforme WCAG 2.2 e ABNT NBR 17225:2025, com processamento local.",
   "private": true,
   "license": "MIT",

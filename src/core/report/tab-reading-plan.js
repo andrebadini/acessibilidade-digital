@@ -17,13 +17,13 @@ import { describeEvidenceElement, formatLocalInstant, layHint } from './lay-revi
 import {
   TAB_READING_ANSWER_TEXT, TAB_READING_ANSWERS, TAB_READING_HINT_LABEL, TAB_READING_INTRO,
   TAB_READING_LISTEN_LABEL, TAB_READING_NO_VOICE_MESSAGE, TAB_READING_QUESTION, TAB_READING_READER_NOTICE,
-  TAB_READING_SECTION_TITLE,
+  TAB_READING_SECTION_TITLE, TAB_READING_SHOULD_SAY_HINT, TAB_READING_SHOULD_SAY_LABEL, tabReadingShouldSayText,
 } from './tab-reading-text.js';
 
 export {
   TAB_READING_ANSWER_TEXT, TAB_READING_ANSWERS, TAB_READING_HINT_LABEL, TAB_READING_INTRO,
   TAB_READING_LISTEN_LABEL, TAB_READING_NO_VOICE_MESSAGE, TAB_READING_QUESTION, TAB_READING_READER_NOTICE,
-  TAB_READING_SECTION_TITLE,
+  TAB_READING_SECTION_TITLE, TAB_READING_SHOULD_SAY_HINT, TAB_READING_SHOULD_SAY_LABEL, tabReadingShouldSayText,
 };
 
 /**
@@ -182,9 +182,10 @@ export function tabReadingFindingText(rows, { pageLabel = null } = {}) {
   const failing = (Array.isArray(rows) ? rows : []).filter(row => row?.decision?.answer === 'não conforme');
   if (failing.length === 0) return '';
   const parts = failing.map((row, index) => {
-    const suggestion = statementText(row.decision?.note);
-    // A frase da pessoa costuma terminar em ponto: sem este cuidado saía "… visível.”." no texto citado.
-    const shouldSay = suggestion ? ` O que deveria dizer: “${suggestion}”${/[.!?…]$/u.test(suggestion) ? '' : '.'}` : '';
+    // `“…”, ou similar.`: a sugestão é uma forma possível, não a única (veja `tab-reading-text.js`). O
+    // ponto final da pessoa sai de dentro das aspas, sem pontuação dobrada.
+    const shouldSaySentence = tabReadingShouldSayText(row.decision?.note);
+    const shouldSay = shouldSaySentence ? ` ${shouldSaySentence}` : '';
     // Numa auditoria de várias páginas o ponto precisa dizer de qual página se fala; numa página só,
     // repetir o nome da página em cada ponto seria ruído.
     const where = typeof pageLabel === 'function' ? statementText(pageLabel(row)) : '';

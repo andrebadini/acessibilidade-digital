@@ -32,15 +32,22 @@ import {
   buildTabReadingPlan, tabReadingProgress, tabReadingRowLabel,
   TAB_READING_ANSWER_TEXT, TAB_READING_ANSWERS, TAB_READING_HINT_LABEL, TAB_READING_INTRO,
   TAB_READING_LISTEN_LABEL, TAB_READING_NO_VOICE_MESSAGE, TAB_READING_QUESTION, TAB_READING_SECTION_TITLE,
+  TAB_READING_SHOULD_SAY_HINT, tabReadingShouldSayText,
 } from '../core/report/tab-reading-plan.js';
 import { createSpeaker } from '../reader/speech.js';
-import { describeExportDelivery, exportDeliveryText } from '../export/export-outcome-message.js';
+import {
+  describeExportDelivery, describeExportPageFailure, describeExportRequestFailure, exportDeliveryText, parseExportPageFailure,
+} from '../export/export-outcome-message.js';
 
 // Respostas canônicas: conforme, não conforme, não foi possível determinar e não se aplica. A tela as
 // oferece em linguagem simples (LAY_ANSWERS): Sim, Não, Não consegui verificar, Não existe nesta página.
 const list = document.querySelector('#review-list');
 const reportRoot = document.querySelector('#report-root');
 const reviewControls = document.querySelector('.review-controls');
+// Nome da pessoa avaliadora (1.2.1): bloco próprio, levado para logo acima de "Baixar relatório" a cada
+// montagem. É sempre o MESMO nó (o do HTML), então o nome digitado não se perde quando o relatório é
+// remontado depois de uma resposta.
+const evaluatorField = document.querySelector('[data-review-evaluator-field]');
 const status = document.querySelector('#review-status');
 const evaluator = document.querySelector('#review-evaluator');
 const returnToPage = document.querySelector('#return-to-page');
@@ -438,6 +445,44 @@ zoomDialog?.addEventListener('close', () => zoomBody.replaceChildren());
 const EXPORT_CONFIRMATION_TIMEOUT_MS = 300_000;
 const EXPORT_OUTCOME_POLL_MS = 1_500;
 let exportConfirmationTimer = null;
+// Respostas em gravação. Um pedido de download feito enquanto uma resposta ainda estava sendo gravada
+// corria com a gravação: a revisão mudava no meio do pedido e o download falhava sem dizer por quê. O
+// pedido agora espera as gravações em andamento (com prazo), e o acompanhamento sabe quantas respostas
+// foram gravadas depois dele.
+const pendingAnswerSaves = new Set();
+let savedAnswerCount = 0;
+const PENDING_SAVES_WAIT_MS = 60_000;
+// O texto de cada cartão de formato vive fora do DOM: cada resposta gravada remonta o relatório, e o
+// "Preparando o download…" ou o motivo de uma falha sumiam da tela.
+const exportResultTexts = new Map();
+// O acompanhamento ativo (um por vez) e a falha que a aba "Gerando relatório" avisou para ele.
+let exportWatch = null;
+// Se uma resposta foi gravada depois do pedido e nenhum desfecho apareceu, a exportação foi superada por
+// ela (a gravação apaga a tentativa em curso). O prazo de tolerância evita confundir com um desfecho
+// gravado instantes antes da resposta.
+const EXPORT_SUPERSEDED_GRACE_MS = 15_000;
+
+function trackAnswerSave(promise) {
+  pendingAnswerSaves.add(promise);
+  const settle = committed => {
+    pendingAnswerSaves.delete(promise);
+    if (committed && committed.status !== 'duplicate') savedAnswerCount += 1;
+  };
+  promise.then(settle, () => settle(null));
+  return promise;
+}
+
+async function waitForPendingAnswerSaves() {
+  const deadline = Date.now() + PENDING_SAVES_WAIT_MS;
+  while (pendingAnswerSaves.size > 0 && Date.now() < deadline) {
+    let timer = null;
+    await Promise.race([
+      Promise.allSettled([...pendingAnswerSaves]),
+      new Promise(resolve => { timer = setTimeout(resolve, Math.max(0, deadline - Date.now())); }),
+    ]);
+    clearTimeout(timer);
+  }
+}
 
 function requestedExportFormats(formats) {
   if (Array.isArray(formats) && formats.length > 0) return formats;
@@ -446,9 +491,19 @@ function requestedExportFormats(formats) {
 }
 
 function setExportFormatResult(format, text) {
+  exportResultTexts.set(format, text);
   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return;
   const node = document.querySelector(`[data-report-export-result="${format}"]`);
   if (node) node.textContent = text;
+}
+
+function restoreExportFormatResults() {
+  for (const [format, text] of exportResultTexts) setExportFormatResult(format, text);
+}
+
+function showExportOutcome(outcome) {
+  for (const result of outcome.results ?? []) setExportFormatResult(result.format, result.text);
+  status.textContent = exportDeliveryText(outcome);
 }
 
 function showExportFormatResults(latest, formats) {
@@ -462,6 +517,11 @@ async function requestExport({ deleteAfterCompleteExport = false, formats = unde
   const requestedAuditId = auditModel.auditId;
   const requestedFormats = requestedExportFormats(formats);
   if (requestedFormats) for (const format of requestedFormats) setExportFormatResult(format, 'Preparando o download…');
+  if (pendingAnswerSaves.size > 0) {
+    status.textContent = 'Terminando de gravar as respostas antes de pedir o download.';
+    await waitForPendingAnswerSaves();
+    if (auditModel?.auditId !== requestedAuditId) return;
+  }
   // A resposta do worker confirma apenas o pedido, não os arquivos. Sem acompanhar o
   // recibo durável, a tela ficava em "na fila de geração" mesmo quando o download
   // falhava. A leitura é barata e limitada; em teste ou contexto sem store, é ignorada.
@@ -484,6 +544,7 @@ async function requestExport({ deleteAfterCompleteExport = false, formats = unde
     status.textContent = 'A geração dos arquivos não foi confirmada, então os arquivos não foram baixados. '
       + 'Tente novamente; se persistir, feche as abas de exportação abertas antes de repetir.';
   }, EXPORT_CONFIRMATION_TIMEOUT_MS);
+  const savedBeforeRequest = savedAnswerCount;
   let response = null;
   try {
     response = await sendAuthorizedRequest(sessionCapabilityId => ({
@@ -495,36 +556,52 @@ async function requestExport({ deleteAfterCompleteExport = false, formats = unde
   clearTimeout(exportConfirmationTimer);
   exportConfirmationTimer = null;
   regenerate.disabled = false;
-  status.textContent = response?.ok ? 'Relatório atualizado na fila de geração.' : describeExportFailure(response?.code);
-  if (!response?.ok && requestedFormats) {
-    for (const format of requestedFormats) setExportFormatResult(format, 'Não foi possível pedir este download.');
+  if (!response?.ok) {
+    // O motivo, o formato e o que fazer — nunca só "Não foi possível gerar o relatório atualizado.".
+    showExportOutcome(describeExportRequestFailure(response?.code ?? null, requestedFormats ?? undefined));
+    return;
   }
-  if (response?.ok && canWatchOutcome) void watchExportOutcome(requestedAuditId, baselineAttempt, requestedFormats);
-}
-
-// Em página grande a exportação leva dezenas de segundos; um segundo pedido nesse intervalo era
-// recusado com uma mensagem genérica, como se a geração tivesse falhado.
-function describeExportFailure(code) {
-  if (code === 'EXPORT_ALREADY_ACTIVE') {
-    return 'Já há uma geração do relatório em andamento para esta auditoria, numa aba “Gerando relatório” aberta em segundo plano. Aguarde esta tela dizer quais arquivos foram baixados e tente de novo. Se nada mudar em alguns minutos, feche essa aba e peça o relatório outra vez.';
-  }
-  if (code === 'EXPORT_LEASE_DENIED') return 'Outra exportação desta auditoria ainda está terminando. Tente de novo em alguns segundos.';
-  return 'Não foi possível gerar o relatório atualizado.';
+  status.textContent = 'Relatório atualizado na fila de geração.';
+  if (canWatchOutcome) void watchExportOutcome(requestedAuditId, baselineAttempt, requestedFormats, savedBeforeRequest);
 }
 
 // Acompanha o recibo durável até o desfecho. O limite de tempo é o mesmo do aviso de
 // confirmação: se nada terminal aparecer, a tela diz que não houve confirmação e como
 // tentar de novo, em vez de continuar prometendo uma fila que não anda.
-async function watchExportOutcome(requestedAuditId, baselineAttempt, requestedFormats = null) {
+async function watchExportOutcome(requestedAuditId, baselineAttempt, requestedFormats = null, savedBeforeRequest = null) {
+  const watch = { auditId: requestedAuditId, baselineAttempt, pageFailure: null };
+  exportWatch = watch;
   const deadline = Date.now() + EXPORT_CONFIRMATION_TIMEOUT_MS;
+  let supersededSince = null;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, EXPORT_OUTCOME_POLL_MS));
-    if (auditModel?.auditId !== requestedAuditId) return;
+    if (auditModel?.auditId !== requestedAuditId || exportWatch !== watch) return;
+    if (watch.pageFailure) {
+      // A aba "Gerando relatório" disse em que etapa parou: é isso que a tela mostra, sem esperar o prazo.
+      showExportOutcome(describeExportPageFailure({ stage: watch.pageFailure, requestedFormats: requestedFormats ?? undefined }));
+      regenerate.disabled = false;
+      exportWatch = null;
+      return;
+    }
     let latest = null;
     try { latest = await store.getLatest(); } catch { latest = null; }
     if (!latest || latest.auditId !== requestedAuditId) continue;
     const attempt = Number.isSafeInteger(latest.exportAttempt) ? latest.exportAttempt : 0;
-    if (attempt <= baselineAttempt) continue;
+    if (attempt <= baselineAttempt) {
+      // Uma resposta gravada depois do pedido apaga a tentativa em curso (o recibo volta a
+      // "preparando"). Sem o aviso da aba de geração, isso só aparecia como "não foi confirmada"
+      // depois de 5 minutos.
+      const superseded = Number.isSafeInteger(savedBeforeRequest) && savedAnswerCount > savedBeforeRequest &&
+        latest.exportStatus === 'preparing';
+      supersededSince = superseded ? supersededSince ?? Date.now() : null;
+      if (supersededSince !== null && Date.now() - supersededSince >= EXPORT_SUPERSEDED_GRACE_MS) {
+        showExportOutcome(describeExportPageFailure({ stage: 'interrupted', requestedFormats: requestedFormats ?? undefined }));
+        regenerate.disabled = false;
+        exportWatch = null;
+        return;
+      }
+      continue;
+    }
     // Durante a exportação o journal tem entradas em andamento, o que também marca
     // exportCleanupPending. Só é uma limpeza realmente presa quando a tentativa desta
     // exportação não está mais em andamento (ou já terminou com ressalva).
@@ -533,21 +610,34 @@ async function watchExportOutcome(requestedAuditId, baselineAttempt, requestedFo
       !['complete', 'partial', 'failed'].includes(latest.exportStatus)) {
       status.textContent = EXPORT_CLEANUP_MESSAGE;
       regenerate.disabled = false;
+      exportWatch = null;
       return;
     }
     if (!['complete', 'partial', 'failed'].includes(latest.exportStatus)) continue;
     showExportFormatResults(latest, requestedFormats);
     status.textContent = exportDeliveryText(describeExportDelivery(latest, requestedFormats ?? undefined));
     regenerate.disabled = false;
+    exportWatch = null;
     return;
   }
-  if (auditModel?.auditId !== requestedAuditId) return;
+  if (auditModel?.auditId !== requestedAuditId || exportWatch !== watch) return;
+  exportWatch = null;
   regenerate.disabled = false;
   if (requestedFormats) for (const format of requestedFormats) {
     setExportFormatResult(format, 'A geração não foi confirmada; tente novamente.');
   }
   status.textContent = 'A geração dos arquivos não foi confirmada, então os arquivos não foram baixados. '
     + 'Tente novamente; se persistir, feche as abas de exportação abertas antes de repetir.';
+}
+
+// Aviso da aba "Gerando relatório": vale só para o acompanhamento em curso desta auditoria e para uma
+// tentativa posterior à que já existia quando o pedido foi feito.
+function receiveExportPageFailure(failure) {
+  const watch = exportWatch;
+  if (!failure || !watch || failure.auditId !== watch.auditId) return false;
+  if (failure.attemptId !== null && failure.attemptId <= watch.baselineAttempt) return false;
+  watch.pageFailure = failure.stage;
+  return true;
 }
 
 async function returnToAuditedPage() {
@@ -584,6 +674,11 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     return;
   }
   if (message?.type === 'AUDIT_DELETED') return;
+  receiveExportPageFailure(parseExportPageFailure(message, sender, {
+    id: chrome.runtime.id,
+    // O endereço da página de exportação, só para conferir quem mandou o aviso (o relatório nunca a abre).
+    exportPageUrl: new URL('../export/index.html', import.meta.url).href,
+  }));
 });
 
 function safeAuditId() {
@@ -633,7 +728,10 @@ function modelLookups(model) {
 function mountReportView(view) {
   const previousTarget = reportRoot.querySelector('[data-review-controls-target]');
   const focused = document.activeElement;
-  const restoreFocus = focused && (list.contains(focused) || reviewControls.contains(focused));
+  const restoreFocus = focused && (list.contains(focused) || reviewControls.contains(focused) || evaluatorField.contains(focused));
+  // Mover o campo tira o foco dele; o cursor de quem está digitando o nome volta para o mesmo lugar.
+  const caret = focused === evaluator
+    ? [evaluator.selectionStart, evaluator.selectionEnd, evaluator.selectionDirection ?? 'none'] : null;
   const report = renderReportView({
     view, document, onExport: options => { void requestExport(options); },
     onHighlightIntent: reportSessionState === 'result' ? value => {
@@ -647,7 +745,16 @@ function mountReportView(view) {
   // Keep the actual forms: notes, pending buttons and their handlers are not rebuilt.
   reviewTarget.parentElement.insertBefore(reviewControls, reviewTarget);
   reviewTarget.append(list);
+  // O nome vem antes de "Baixar relatório", logo depois do cabeçalho: é o primeiro dado que a pessoa
+  // informa e vai junto de cada resposta (e do texto para citação das revisões humanas).
+  const executiveActions = report.querySelector('[data-report-executive-actions]');
+  if (executiveActions?.parentElement) executiveActions.parentElement.insertBefore(evaluatorField, executiveActions);
+  else report.prepend(evaluatorField);
   reportRoot.replaceChildren(report);
+  // Só com o relatório montado: durante "Carregando a auditoria." e nos estados de erro o nome e os
+  // botões ficam ocultos, porque não há relatório a que eles se refiram.
+  evaluatorField.hidden = false;
+  reviewControls.hidden = false;
   evidenceAnchorById = new Map(view.technicalEvidence.map((evidence, index) =>
     [evidence.evidenceId, `report-evidence-${index + 1}`]));
   reportViewLimitations = view.executive.limitations;
@@ -657,6 +764,9 @@ function mountReportView(view) {
   });
   refreshAllReportHighlightControls();
   if (restoreFocus) focused.focus({ preventScroll: true });
+  if (caret && document.activeElement === evaluator) {
+    try { evaluator.setSelectionRange(...caret); } catch { /* campo sem seleção: o foco basta */ }
+  }
 }
 
 async function refreshCommittedReport(committed) {
@@ -670,6 +780,7 @@ async function refreshCommittedReport(committed) {
   const view = buildReportView({ model: committed.model, summary,
     modelRevision: committed.modelRevision, modelHash: committed.modelHash });
   mountReportView(view);
+  restoreExportFormatResults();
   return true;
 }
 
@@ -688,7 +799,7 @@ async function saveDecision(occurrence, answer, note, card, trigger, { revise = 
     auditId: auditModel.auditId, itemId: occurrence.itemId, occurrenceId: occurrence.occurrenceId,
     answer, evaluator: evaluatorName, note, decidedAt: new Date().toISOString(), mode: occurrence.mode === 'manual' ? 'manual' : 'assisted',
   });
-  const committed = await commitDecision({
+  const committed = await trackAnswerSave(commitDecision({
     auditModel,
     input: decision,
     requestCommit: authorizedDecision => sendAuthorizedRequest(sessionCapabilityId => ({
@@ -706,7 +817,7 @@ async function saveDecision(occurrence, answer, note, card, trigger, { revise = 
       card.toggleAttribute('aria-busy', pending);
       if (pending) status.textContent = `Salvando decisão para o item ${occurrence.itemId}.`;
     },
-  });
+  }));
   if (committed.status === 'duplicate') return false;
   if (!auditModel || auditModel.auditId !== decision.auditId || reportSessionCapabilityId !== session) return false;
   card.removeAttribute('aria-busy');
@@ -758,7 +869,7 @@ async function saveDecisionBatch(entries, card, trigger) {
   }));
   const reviseByOccurrence = new Map(entries.map(entry => [entry.occurrence.occurrenceId, entry.revise === true]));
   const items = [...new Set(entries.map(entry => entry.occurrence.itemId))].join(', ');
-  const committed = await commitDecisionBatch({
+  const committed = await trackAnswerSave(commitDecisionBatch({
     inputs,
     requestCommit: decisions => sendAuthorizedRequest(sessionCapabilityId => ({
       type: 'REPORT_COMMIT_REVIEW_BATCH', sessionCapabilityId, auditId, evaluator: evaluatorName, decidedAt,
@@ -775,7 +886,7 @@ async function saveDecisionBatch(entries, card, trigger) {
       card.toggleAttribute('aria-busy', pending);
       if (pending) status.textContent = `Salvando a resposta (item ${items}).`;
     },
-  });
+  }));
   if (committed.status === 'duplicate') return false;
   if (!auditModel || auditModel.auditId !== auditId || reportSessionCapabilityId !== session) return false;
   card.removeAttribute('aria-busy');
@@ -2239,7 +2350,9 @@ function tabReadingAnsweredLine(row) {
   wrap.append(el('p', TAB_READING_ANSWER_TEXT[decision.answer] ?? `Sua resposta: ${ANSWER_LABELS[decision.answer]}.`));
   wrap.append(el('p', `${decision.evaluator}, ${formatLocalInstant(decision.decidedAt, auditModel.timezone)}${revisions}.`, 'lay-answered-meta'));
   if (decision.note) {
-    wrap.append(el('p', `${decision.answer === 'não conforme' ? 'O que deveria dizer' : 'Observação'}: ${decision.note}`, 'lay-answered-note'));
+    // Com “Não”, a mesma frase do relatório: `“…”, ou similar.` (a sugestão é uma forma possível).
+    const noteLine = decision.answer === 'não conforme' ? tabReadingShouldSayText(decision.note) : `Observação: ${decision.note}`;
+    if (noteLine) wrap.append(el('p', noteLine, 'lay-answered-note'));
   }
   wrap.append(button('Rever resposta', 'lay-revise', () => {
     layState.tabRevising.add(row.occurrenceId);
@@ -2248,6 +2361,10 @@ function tabReadingAnsweredLine(row) {
   }));
   return wrap;
 }
+
+// Ids das dicas de “O que deveria dizer?”: a tabela é redesenhada a cada resposta e um contador garante
+// id único sem depender do id da ocorrência (que pode ter caracteres impróprios para um id de HTML).
+let tabShouldSayHintSerial = 0;
 
 function tabReadingAnswerForm(row) {
   const form = el('div', undefined, 'lay-answer-form');
@@ -2263,6 +2380,12 @@ function tabReadingAnswerForm(row) {
   findingText.maxLength = 4000;
   findingText.value = layState.tabDrafts.get(row.occurrenceId) ?? '';
   findingText.setAttribute('aria-label', `O que deveria dizer no lugar do anúncio atual — ${tabReadingRowLabel(row)}`);
+  // A dica avisa que a sugestão vira “…, ou similar” no relatório: quem escreve não precisa acertar a
+  // frase exata. `aria-describedby` faz o leitor de tela ler a dica ao entrar no campo.
+  const shouldSayHint = el('p', TAB_READING_SHOULD_SAY_HINT, 'lay-hint');
+  const shouldSayHintId = `lay-tab-should-say-hint-${++tabShouldSayHintSerial}`;
+  shouldSayHint.setAttribute('id', shouldSayHintId);
+  findingText.setAttribute('aria-describedby', shouldSayHintId);
   findingText.addEventListener('input', () => layState.tabDrafts.set(row.occurrenceId, findingText.value));
   findingLabel.append(findingText);
   const actions = el('div', undefined, 'lay-finding-actions');
@@ -2276,7 +2399,7 @@ function tabReadingAnswerForm(row) {
       focusTabReadingRow(fresh, row.occurrenceId, 'answers');
     }),
   );
-  finding.append(findingLabel, el('p', 'Deixando em branco, a constatação diz apenas que o anúncio não corresponde ao elemento.', 'lay-hint'), actions);
+  finding.append(findingLabel, shouldSayHint, el('p', 'Deixando em branco, a constatação diz apenas que o anúncio não corresponde ao elemento.', 'lay-hint'), actions);
   for (const option of TAB_READING_ANSWERS) {
     const choice = button(option.label, `lay-answer lay-answer--${option.tone}`, event => {
       if (option.answer === 'não conforme') {

@@ -196,9 +196,11 @@ test('a leitura por Tab na verificação guiada grava cada resposta e fecha uma 
   const field = await waitForValue(report, `(() => {
     const row=document.querySelector('[data-tab-reading-row="${linkRow}"]');
     const textarea=row?.querySelector('textarea');
-    return textarea ? { label: textarea.getAttribute('aria-label'), hidden: Boolean(textarea.closest('[hidden]')) } : null;
+    const hint=textarea ? document.getElementById(textarea.getAttribute('aria-describedby') ?? '') : null;
+    return textarea ? { label: textarea.getAttribute('aria-label'), hidden: Boolean(textarea.closest('[hidden]')), hint: hint?.textContent ?? null } : null;
   })()`, value => Boolean(value), { timeoutMs: 10_000, intervalMs: 25 });
   assert.match(field.label, /^O que deveria dizer no lugar do anúncio atual — Tab 1, /u);
+  assert.equal(field.hint, 'Escreva uma sugestão; o relatório registra como “…, ou similar”.', 'a dica fica ligada ao campo');
   assert.equal(field.hidden, false);
   await extension.evaluate(report, `(() => {
     const textarea=document.querySelector('[data-tab-reading-row="${linkRow}"] textarea');
@@ -212,7 +214,8 @@ test('a leitura por Tab na verificação guiada grava cada resposta e fecha uma 
     return row ? { state: row.getAttribute('data-tab-reading-state'), text: row.innerText.replace(/\\s+/gu,' ').trim() } : null;
   })()`, value => value?.state === 'nao', { timeoutMs: 30_000, intervalMs: 50 });
   assert.match(answeredLink.text, /Sua resposta: Não — o que o leitor de tela fala não corresponde a este elemento\./u);
-  assert.match(answeredLink.text, new RegExp(`O que deveria dizer: ${NOTA_LINK}`, 'u'));
+  // A sugestão é uma forma possível de anunciar o elemento: a tela registra “…”, ou similar.
+  assert.match(answeredLink.text, new RegExp(`O que deveria dizer: “${NOTA_LINK}”, ou similar\\.`, 'u'));
   assert.equal(await evaluate(report, `document.querySelector('[data-tab-reading-progress]')?.textContent ?? ''`), '1 de 4 conferidos');
 
   // Ponto 2 (botão "Buscar"): o caminho de teclado — foco no botão e Enter gravam a resposta.
@@ -265,7 +268,7 @@ test('a leitura por Tab na verificação guiada grava cada resposta e fecha uma 
       states: [...section.querySelectorAll('[data-tab-reading-row]')].map(row => row.getAttribute('data-tab-reading-state')),
       bulkDisabled: section.querySelector('.lay-tab-bulk')?.disabled ?? null,
       bulkTitle: section.querySelector('.lay-tab-bulk')?.title ?? null,
-      notes: section.innerText.includes('O que deveria dizer: ${NOTA_LINK}') && section.innerText.includes('O que deveria dizer: ${NOTA_BOTAO}'),
+      notes: section.innerText.includes('O que deveria dizer: “${NOTA_LINK}”, ou similar.') && section.innerText.includes('O que deveria dizer: “${NOTA_BOTAO}”, ou similar.'),
       dialogOpen: document.querySelector('#lay-tab-bulk-dialog')?.open ?? false,
     };
   })()`);
@@ -315,8 +318,8 @@ test('a leitura por Tab na verificação guiada grava cada resposta e fecha uma 
   // No relatório enxuto as linhas da leitura por Tab usam `data-report-tab-row` (1.2.0).
   assert.equal((delivered.match(/data-report-tab-row=/gu) ?? []).length, 4, 'as quatro linhas respondidas aparecem no documento entregue');
   // No documento entregue o que a pessoa escreveu sai entre aspas, como citação.
-  assert.match(delivered, new RegExp(`O que deveria dizer: “${NOTA_LINK}”`, 'u'));
-  assert.match(delivered, new RegExp(`O que deveria dizer: “${NOTA_BOTAO}”`, 'u'));
+  assert.match(delivered, new RegExp(`O que deveria dizer: “${NOTA_LINK}”, ou similar\\.`, 'u'));
+  assert.match(delivered, new RegExp(`O que deveria dizer: “${NOTA_BOTAO}”, ou similar\\.`, 'u'));
   assert.equal((delivered.match(/data-report-tab-reading-finding/gu) ?? []).length, 1, 'uma constatação única');
   const start = delivered.indexOf('data-report-tab-reading-finding');
   assert.notEqual(start, -1, 'a constatação do tema precisa existir no documento entregue');
