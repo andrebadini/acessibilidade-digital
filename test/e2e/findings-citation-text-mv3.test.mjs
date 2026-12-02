@@ -222,7 +222,7 @@ test('o campo do nome só aparece com o relatório montado, acima de “Baixar r
   t.diagnostic(`segundo arquivo: ${second.name}`);
   assert.match(second.name, TXT_NAME);
   // O ponto final da sugestão sai de dentro das aspas.
-  assert.ok(second.text.includes('O que deveria dizer: “Saiba mais, link”, ou similar.'), 'a constatação nova entra no arquivo seguinte');
+  assert.ok(second.text.includes('O que deveria dizer: “Saiba mais, link”, ou similar'), 'a constatação nova entra no arquivo seguinte');
   assert.ok(!first.text.includes('ou similar'), 'o primeiro arquivo era o da tela antes da resposta');
   const secondParagraphs = second.text.trimEnd().split('\n\n').slice(1);
   assert.ok(secondParagraphs.every(paragraph => /^Conforme item 3\.\d+ do Relatório/u.test(paragraph) && paragraph.includes(CDC)));

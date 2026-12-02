@@ -43,6 +43,7 @@ Principais recursos:
 - quadro de constatações com a situação de cada requisito da ABNT NBR 17225:2025 (não atendido, atendido, não aplicável ou sem conclusão), um cartão por item com falha ou alerta e frases prontas para citação em relatórios;
 - relatórios locais em HTML, PDF, CSV e JSON-LD/EARL;
 - um botão de download para cada formato do relatório (PDF, HTML, CSV e JSON), além de "Baixar todos os formatos";
+- um arquivo de texto (TXT) com o texto para citação de cada desconformidade, com remissão ao item do relatório;
 - painel lateral persistente com uma ação principal, resultado em quatro cartões e barra de proporção, destaque vivo do elemento e relatório completo em aba própria;
 - tema claro e escuro automático (segue o sistema) no painel, no relatório da extensão, na exportação e na leitura por Tab; o relatório exportado é sempre claro;
 - relatórios sem hashes nem detalhes técnicos; o JSON mantém o registro técnico completo e o CSV traz todas as ocorrências;
