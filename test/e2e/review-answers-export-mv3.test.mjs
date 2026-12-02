@@ -212,6 +212,16 @@ async function expectFormatDownloaded({ extension, report, auditId }, format, be
   return downloads[0];
 }
 
+async function waitForExportTabsClosed(extension, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const open = (await extension.runtimeContexts({ contextTypes: ['TAB'] }))
+      .filter(context => context.documentUrl?.includes('/src/export/index.html'));
+    if (open.length === 0 || Date.now() >= deadline) return open;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
 async function statusLog(report) {
   return evaluate(report, 'window.__auditaStatusLog.slice()');
 }
@@ -244,8 +254,18 @@ test('responder verificações manuais e depois baixar PDF, HTML, CSV e JSON', {
   }
 
   // E os quatro juntos: o recibo durável completo prova cada arquivo pelo tamanho e pelo hash.
+  // A aba "Gerando relatório" do JSON ainda confirma o recibo e se fecha depois de a tela dizer "JSON
+  // baixado."; um pedido nesse intervalo é recusado como "geração em andamento" (uma exportação por vez).
+  await waitForExportTabsClosed(extension, 30_000);
   await extension.click(report, 'button[data-report-export]');
-  const all = await waitForFourDownloads(extension, { auditId, timeoutMs: 300_000, intervalMs: 250 });
+  const all = await waitForFourDownloads(extension, { auditId, timeoutMs: 300_000, intervalMs: 250 }).catch(async error => {
+    // Sem isto, um pedido recusado aparecia só como prazo esgotado, sem dizer o que a tela mostrava.
+    t.diagnostic(`tela no prazo esgotado: ${JSON.stringify({
+      status: await evaluate(report, `document.querySelector('#review-status')?.textContent ?? ''`).catch(() => null),
+      formatos: await evaluate(report, `[...document.querySelectorAll('[data-report-export-result]')].map(node => node.textContent)`).catch(() => null),
+    })}`);
+    throw error;
+  });
   assert.deepEqual(all.map(row => row.format), ['html', 'pdf', 'csv', 'json']);
   const latest = await readLatestExportState(extension, auditId);
   assert.equal(latest.exportStatus, 'complete', JSON.stringify(latest?.deliveryReceipt?.limitations ?? []));
