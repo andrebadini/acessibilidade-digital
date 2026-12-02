@@ -62,6 +62,7 @@ const REAL_CHROME_E2E = new Set([
   'test/e2e/required-field-observation.test.mjs',
   'test/e2e/resource-url-privacy.test.mjs',
   'test/e2e/retention-indexeddb-mv3.test.mjs',
+  'test/e2e/review-answers-export-mv3.test.mjs',
   'test/e2e/sidepanel-flow-mv3.test.mjs',
   'test/e2e/text-alignment-observation.test.mjs',
   'test/e2e/text-contrast-visibility.test.mjs',

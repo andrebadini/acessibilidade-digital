@@ -142,8 +142,9 @@ test('post-export preference is written after authorization and lease, before ta
 test('post-export preference failure releases lease without creating a tab; foreign sender has zero effects', async () => {
   const env = navigationFixture();
   env.auditStore.setRetentionIntent = async () => { throw new Error('private storage detail'); };
+  // A recusa é do armazenamento local, não da abertura da aba: o código diz isso à tela do relatório.
   assert.deepEqual(await env.authority.requestExport({ ...env.request, deleteAfterCompleteExport: true }),
-    { ok: false, code: 'EXPORT_OPEN_FAILED' });
+    { ok: false, code: 'EXPORT_STORAGE_FAILED' });
   assert.ok(env.calls.some(call => call[0] === 'release'));
   assert.equal(env.calls.some(call => call[0] === 'create'), false);
   const foreign = navigationFixture();
@@ -1317,4 +1318,60 @@ test('exportação bem-sucedida à espera da confirmação nunca é interrompida
   env.calls.length = 0;
   assert.equal((await env.authority.requestExport(env.request)).code, 'EXPORT_ALREADY_ACTIVE');
   assert.equal(env.calls.some(call => call[0] === 'remove'), false);
+});
+
+// Defeito da 1.2.0: uma resposta da verificação guiada gravada enquanto o pedido de exportação estava a
+// caminho mudava a revisão entre a leitura do snapshot e a reserva. A reserva rejeitava com
+// AUDIT_REVISION_CONFLICT, a exceção atravessava `requestExport` e o worker respondia
+// `WORKER_UNAVAILABLE` — a tela dizia só "Não foi possível gerar o relatório atualizado.".
+function revisionConflictError() {
+  const error = new Error('A auditoria foi atualizada durante a exportação; a versão mais nova foi preservada.');
+  error.code = 'AUDIT_REVISION_CONFLICT';
+  return error;
+}
+
+test('a resposta gravada durante o pedido muda a revisão: o pedido relê o snapshot e exporta a revisão nova', async () => {
+  const env = navigationFixture();
+  let revision = 1;
+  const snapshots = [];
+  env.auditStore.getAuditSnapshot = async () => {
+    const snapshot = { model: { auditId: env.auditId }, revision, capability: Object.freeze({ revision }) };
+    snapshots.push(snapshot);
+    return snapshot;
+  };
+  let conflicts = 1;
+  env.auditStore.acquireExportLease = async (_id, capability) => {
+    if (conflicts-- > 0) { revision += 1; throw revisionConflictError(); }
+    return { acquired: true, exportAttempt: 3, revision: capability.revision };
+  };
+  const response = await env.authority.requestExport(env.request);
+  assert.deepEqual(response, { ok: true, auditId: env.auditId, state: 'awaiting-connection' });
+  assert.equal(snapshots.length, 2, 'o snapshot é relido depois do conflito');
+  const launch = (await env.sessionArea.get(`audita:export-launch:v1:${env.auditId}`))[`audita:export-launch:v1:${env.auditId}`];
+  assert.equal(launch.expectedRevision, 2, 'a exportação fica presa à revisão que já tem a resposta nova');
+});
+
+test('a mesma corrida na preferência de retenção solta a reserva e tenta de novo', async () => {
+  const env = navigationFixture();
+  let preferenceConflicts = 1;
+  env.auditStore.setRetentionIntent = async () => {
+    if (preferenceConflicts-- > 0) throw revisionConflictError();
+  };
+  assert.equal((await env.authority.requestExport(env.request)).ok, true);
+  assert.equal(env.calls.filter(call => call[0] === 'release').length, 1, 'a reserva da revisão superada é solta');
+});
+
+test('conflito que não cessa e falha do armazenamento viram códigos próprios, nunca exceção', async () => {
+  const busy = navigationFixture();
+  busy.auditStore.acquireExportLease = async () => { throw revisionConflictError(); };
+  assert.deepEqual(await busy.authority.requestExport(busy.request), { ok: false, code: 'EXPORT_REVISION_CHANGED' });
+  assert.equal(busy.calls.some(call => call[0] === 'create'), false);
+
+  const broken = navigationFixture();
+  broken.auditStore.acquireExportLease = async () => { throw new Error('private storage detail'); };
+  assert.deepEqual(await broken.authority.requestExport(broken.request), { ok: false, code: 'EXPORT_STORAGE_FAILED' });
+
+  const unreadable = navigationFixture();
+  unreadable.auditStore.getAuditSnapshot = async () => { throw new Error('private storage detail'); };
+  assert.deepEqual(await unreadable.authority.requestExport(unreadable.request), { ok: false, code: 'EXPORT_STORAGE_FAILED' });
 });

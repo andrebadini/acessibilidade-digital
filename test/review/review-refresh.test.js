@@ -23,6 +23,7 @@ function fixture() {
     mountReportView: view => renders.push(view),
     nextUnanswered: card => next.push(card),
     sendWorkerRequest() {}, store: {},
+    trackAnswerSave: promise => promise, restoreExportFormatResults() {},
   };
   const api = runInNewContext(`${refreshSource}\n${saveSource}\n({saveDecision, deleteModel(){auditModel=null;reportBasis=null;reportSessionCapabilityId=null},getModel(){return auditModel}})`, context);
   const card = () => ({ answered: false, querySelectorAll: () => [], removeAttribute() {},

@@ -201,3 +201,93 @@ test('the report summary line names checks and occurrences instead of calling oc
   assert.doesNotMatch(hostile, /undefined|NaN/u);
   assert.match(hostile, /^0 verificações com falha confirmada/u);
 });
+
+// 1.2.1 — defeito do relato: responder verificações e depois baixar falhava em todos os formatos.
+test('1.2.1: o pedido de download espera a resposta que ainda está sendo gravada', async () => {
+  const messages = await import('../../src/export/export-outcome-message.js');
+  const sent = [];
+  const status = { textContent: '' };
+  const api = runInNewContext(`${requestSource}; ({ requestExport, trackAnswerSave })`, {
+    auditModel: { auditId: 'audit-a' }, reportSessionCapabilityId: 'S'.repeat(22),
+    regenerate: {}, status, exportConfirmationTimer: null, document: { querySelector() { return null; } },
+    async sendAuthorizedRequest(build) { sent.push(build('S'.repeat(22))); return { ok: true }; },
+    ...messages, setTimeout, clearTimeout, Date, Promise,
+  });
+  let finishSave;
+  api.trackAnswerSave(new Promise(resolve => { finishSave = resolve; }));
+  const pending = api.requestExport({ formats: ['pdf'] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sent.length, 0, 'o pedido não sai enquanto a resposta não termina de gravar');
+  assert.equal(status.textContent, 'Terminando de gravar as respostas antes de pedir o download.');
+  finishSave({ status: 'committed', modelRevision: 3 });
+  await pending;
+  assert.deepEqual(sent.map(value => value.formats), ['pdf']);
+});
+
+test('1.2.1: a recusa do pedido diz o formato, a etapa e o motivo — nunca só a frase genérica', async () => {
+  const messages = await import('../../src/export/export-outcome-message.js');
+  for (const response of [{ ok: false, code: 'WORKER_UNAVAILABLE' }, { ok: false, code: 'EXPORT_REVISION_CHANGED' }, null]) {
+    const nodes = new Map([['pdf', { textContent: '' }]]);
+    const status = { textContent: '' };
+    const request = runInNewContext(`${requestSource}; requestExport`, {
+      auditModel: { auditId: 'audit-a' }, reportSessionCapabilityId: 'S'.repeat(22),
+      regenerate: {}, status, exportConfirmationTimer: null,
+      document: { querySelector: selector => nodes.get(selector.match(/="([a-z]+)"/u)?.[1]) ?? null },
+      async sendAuthorizedRequest() { return response; },
+      ...messages, setTimeout: () => 0, clearTimeout: () => {}, Date, Promise,
+    });
+    await request({ formats: ['pdf'] });
+    assert.notEqual(status.textContent, 'Não foi possível gerar o relatório atualizado.');
+    assert.match(status.textContent, /^Não foi possível pedir o PDF\. Etapa: no pedido do download/u);
+    assert.match(nodes.get('pdf').textContent, /^PDF não foi pedido: /u);
+  }
+});
+
+test('1.2.1: o aviso da aba de geração chega à tela sem esperar o prazo de 5 minutos', async () => {
+  const messages = await import('../../src/export/export-outcome-message.js');
+  const timers = [];
+  const nodes = new Map([['pdf', { textContent: 'Preparando o download…' }]]);
+  const status = { textContent: '' };
+  const regenerate = { disabled: true };
+  const api = runInNewContext(`${requestSource}; ({ watchExportOutcome, receiveExportPageFailure })`, {
+    auditModel: { auditId: 'audit-a' }, status, regenerate, EXPORT_CLEANUP_MESSAGE: 'limpeza',
+    document: { querySelector: selector => nodes.get(selector.match(/="([a-z]+)"/u)?.[1]) ?? null },
+    store: { async getLatest() { return { auditId: 'audit-a', exportStatus: 'preparing' }; } },
+    ...messages, setTimeout(callback) { timers.push(callback); return timers.length; }, clearTimeout() {}, Date, Promise,
+  });
+  const watching = api.watchExportOutcome('audit-a', 2, ['pdf'], 0);
+  // Avisos de outra auditoria ou de uma tentativa anterior ao pedido são ignorados.
+  assert.equal(api.receiveExportPageFailure({ auditId: 'audit-b', attemptId: 3, stage: 'generate' }), false);
+  assert.equal(api.receiveExportPageFailure({ auditId: 'audit-a', attemptId: 2, stage: 'generate' }), false);
+  assert.equal(api.receiveExportPageFailure({ auditId: 'audit-a', attemptId: 3, stage: 'interrupted' }), true);
+  timers.shift()();
+  await watching;
+  assert.equal(nodes.get('pdf').textContent,
+    'PDF não foi baixado: uma resposta da verificação foi gravada enquanto o arquivo era gerado, e o arquivo sairia sem ela.');
+  assert.match(status.textContent, /^O PDF não foi baixado\. Etapa: durante a geração\./u);
+  assert.equal(regenerate.disabled, false);
+});
+
+test('1.2.1: sem o aviso, uma resposta gravada depois do pedido ainda é reconhecida como a causa', async () => {
+  const messages = await import('../../src/export/export-outcome-message.js');
+  const timers = [];
+  let now = 1_000_000;
+  const status = { textContent: '' };
+  const api = runInNewContext(`${requestSource}; ({ watchExportOutcome, trackAnswerSave })`, {
+    auditModel: { auditId: 'audit-a' }, status, regenerate: {}, EXPORT_CLEANUP_MESSAGE: 'limpeza',
+    document: { querySelector() { return null; } },
+    // A gravação da resposta apaga a tentativa e volta o recibo a "preparando".
+    store: { async getLatest() { return { auditId: 'audit-a', exportStatus: 'preparing' }; } },
+    ...messages, setTimeout(callback) { timers.push(callback); return timers.length; }, clearTimeout() {},
+    Date: { now: () => now }, Promise,
+  });
+  await api.trackAnswerSave(Promise.resolve({ status: 'committed' }));
+  const watching = api.watchExportOutcome('audit-a', 2, ['html'], 0);
+  for (let round = 0; round < 15 && timers.length; round += 1) {
+    now += 1_500;
+    timers.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  await watching;
+  assert.match(status.textContent, /^O HTML não foi baixado\. Etapa: durante a geração\./u);
+});
