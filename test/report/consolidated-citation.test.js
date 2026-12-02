@@ -101,8 +101,8 @@ test('revisão humana e verificação automática no mesmo parágrafo, com o tex
     human('Duas áreas ficaram sem caixa numerada.', { evidence: ['ev-other (SHA-256 aaaa…)'] }),
   ] });
   assert.match(text, /foram constatadas 3 ocorrências/u);
-  assert.match(text, /\(2\) em revisão humana registrada por Pessoa revisora em 15\/10\/2026, 12:40:00 \(America\/Cuiaba, UTC−04:00\), a constatação “Os cartões de serviço abrem menus só quando o mouse passa por cima\.”, no elemento bloco com o texto “Serviços”/u);
-  assert.match(text, /\(3\) em revisão humana registrada por Pessoa revisora em 15\/10\/2026, 12:40:00 \(America\/Cuiaba, UTC−04:00\), a constatação “Duas áreas ficaram sem caixa numerada\.”\.$/u);
+  assert.match(text, /\(2\) em revisão humana registrada por Pessoa revisora em 15\/10\/2026, 12:40:00 \(America\/Cuiaba, UTC−04:00\), a constatação “Os cartões de serviço abrem menus só quando o mouse passa por cima”, no elemento bloco com o texto “Serviços”/u);
+  assert.match(text, /\(3\) em revisão humana registrada por Pessoa revisora em 15\/10\/2026, 12:40:00 \(America\/Cuiaba, UTC−04:00\), a constatação “Duas áreas ficaram sem caixa numerada”\.$/u);
   assert.equal(text.includes('a constatação “Duas áreas ficaram sem caixa numerada.”, no elemento'), false);
 });
 

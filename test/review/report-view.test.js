@@ -1867,7 +1867,7 @@ test('“Baixar texto das constatações (TXT)” fica junto dos formatos e baix
     assert.equal(paragraphs[index], `Conforme item ${ref} do Relatório de acessibilidade digital gerado pela ferramenta Audita Acessibilidade, ${citation.charAt(0).toLocaleLowerCase('pt-BR')}${citation.slice(1)}`);
   }
   assert.match(files[0].text, /^Constatações de desconformidade — texto para citação\nRelatório de acessibilidade digital — Audita Acessibilidade /u);
-  assert.match(result.textContent, /^Texto baixado, com \d+ constataç(ão|ões)\. Ele está na pasta de downloads do navegador\.$/u);
+  assert.match(result.textContent, /^Download do texto iniciado, com \d+ constataç(ão|ões)\. Confira a pasta de downloads do navegador\.$/u);
 });
 
 test('a pílula “Item 3.N do relatório” abre a linha de pílulas de cada cartão de não conformidade da tela', async () => {

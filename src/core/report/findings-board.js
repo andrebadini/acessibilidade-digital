@@ -318,7 +318,10 @@ function occurrenceClause(entry, sharedContext) {
   if (entry.kind === 'human') {
     const { finding } = entry;
     const element = finding.element ? `, no elemento ${finding.element}` : '';
-    return `${where}em revisão humana registrada por ${finding.evaluator} em ${finding.decidedAtLabel}, a constatação “${finding.text}”${element}`;
+    // A frase da pessoa costuma terminar em ponto, e a oração continua depois da aspa (", no elemento …",
+    // "; (2) …" ou o ponto final do parágrafo): o ponto dela sai de dentro das aspas para não ficar ".”.".
+    const quoted = String(finding.text ?? '').replace(/(?<!\.)\.$/u, '');
+    return `${where}em revisão humana registrada por ${finding.evaluator} em ${finding.decidedAtLabel}, a constatação “${quoted}”${element}`;
   }
   const text = lowerFirst(String(entry.text ?? '').replace(/\s+/gu, ' ').trim()).replace(/\.$/u, '');
   return `${where}em relação ${joinSubjects(entry.subjects)}, ${text} (${AUTOMATIC_NOTE})`;

@@ -552,7 +552,9 @@ function citationTextOption(document, view, data) {
     button.addEventListener('click', () => {
       const started = downloadTextFile(document, findingsCitationTextFileName(view.auditId), text);
       result.textContent = started
-        ? `Texto baixado, com ${count === 1 ? '1 constatação' : `${count} constatações`}. Ele está na pasta de downloads do navegador.`
+        // A âncora só inicia o download: a página não sabe se o arquivo foi gravado (a pessoa pode
+        // cancelar o "Salvar como"), então a mensagem não afirma que ele já está na pasta.
+        ? `Download do texto iniciado, com ${count === 1 ? '1 constatação' : `${count} constatações`}. Confira a pasta de downloads do navegador.`
         : 'O texto não foi baixado: o navegador não deixou criar o arquivo. Use “Copiar texto para citação” em cada cartão.';
     });
   }

@@ -189,7 +189,7 @@ test('o campo do nome só aparece com o relatório montado, acima de “Baixar r
   assert.ok(!first.text.includes(auditId), 'sem o ID interno da auditoria no texto');
   const result = await waitForValue(report, `document.querySelector('[data-report-citation-text-result]')?.textContent ?? ''`,
     value => value.length > 0, { timeoutMs: 10_000, intervalMs: 50 });
-  assert.match(result, /^Texto baixado, com \d+ constataç(ão|ões)\. Ele está na pasta de downloads do navegador\.$/u);
+  assert.match(result, /^Download do texto iniciado, com \d+ constataç(ão|ões)\. Confira a pasta de downloads do navegador\.$/u);
 
   // Uma resposta gravada remonta a tela; o TXT seguinte já reflete a visão nova.
   await evaluate(report, `(() => {
