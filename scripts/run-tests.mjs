@@ -30,6 +30,7 @@ const REAL_CHROME_E2E = new Set([
   'test/e2e/export-format-buttons-mv3.test.mjs',
   'test/e2e/export-print-tab-cleanup-mv3.test.mjs',
   'test/e2e/field-label-review.test.mjs',
+  'test/e2e/findings-citation-text-mv3.test.mjs',
   'test/e2e/input-purpose-observation.test.mjs',
   'test/e2e/lazy-iframe-current-page-mv3.test.mjs',
   'test/e2e/focus-observation-contract.test.mjs',

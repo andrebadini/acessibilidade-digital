@@ -92,12 +92,12 @@ test('a constatação do tema é um texto só, nomeando todos os pontos com “N
   const text = tabReadingFindingText(buildTabReadingPlan(model));
   assert.match(text, /^Em um ponto da sequência de Tab, o que o leitor de tela fala não corresponde ao elemento: /u);
   assert.match(text, /\(1\) Tab 2, campo de texto sem nome: o leitor de tela diria “caixa de texto”\./u);
-  assert.match(text, /O que deveria dizer: “Campo de busca, caixa de texto”\./u);
+  assert.match(text, /O que deveria dizer: “Campo de busca, caixa de texto”, ou similar\./u);
   // Só o ponto respondido com “Não” entra: o “Sim” e o “Não sei” não viram constatação.
   assert.doesNotMatch(text, /Tab 1/u);
   assert.doesNotMatch(text, /Tab 3/u);
   // Uma resposta “Não” sem sugestão continua nomeando o ponto, sem inventar o que deveria ser dito.
-  assert.equal(text, 'Em um ponto da sequência de Tab, o que o leitor de tela fala não corresponde ao elemento: (1) Tab 2, campo de texto sem nome: o leitor de tela diria “caixa de texto”. O que deveria dizer: “Campo de busca, caixa de texto”.');
+  assert.equal(text, 'Em um ponto da sequência de Tab, o que o leitor de tela fala não corresponde ao elemento: (1) Tab 2, campo de texto sem nome: o leitor de tela diria “caixa de texto”. O que deveria dizer: “Campo de busca, caixa de texto”, ou similar.');
   const { model: semSugestao } = await tabReadingModel({ answers: [{ nodeId: 'n-tab-2', answer: 'não conforme' }] });
   const semSugestaoText = tabReadingFindingText(buildTabReadingPlan(semSugestao));
   assert.equal(semSugestaoText, 'Em um ponto da sequência de Tab, o que o leitor de tela fala não corresponde ao elemento: (1) Tab 2, campo de texto sem nome: o leitor de tela diria “caixa de texto”.');
@@ -187,13 +187,21 @@ test('a seção diz em uma frase o que está sendo conferido', () => {
   assert.doesNotMatch(TAB_READING_QUESTION, /aria|WCAG|role|seletor/iu);
 });
 
-test('a sugestão que já termina em ponto não ganha um segundo ponto depois das aspas', () => {
+test('a sugestão vira “…”, ou similar: o ponto final sai de dentro das aspas, sem pontuação dobrada', () => {
   const row = (note) => ({
     occurrenceId: 'o1', number: 1, announcement: 'mais detalhes, link', element: { name: 'mais detalhes', roleWord: 'link' },
     decision: { answer: 'não conforme', note },
   });
   const ended = tabReadingFindingText([row('O anúncio deveria dizer o mesmo que o texto visível.')]);
-  assert.match(ended, /O que deveria dizer: “O anúncio deveria dizer o mesmo que o texto visível\.”$/u);
-  assert.doesNotMatch(ended, /\.”\./u);
-  assert.match(tabReadingFindingText([row('Mais detalhes sobre vacinação')]), /“Mais detalhes sobre vacinação”\.$/u);
+  assert.match(ended, /O que deveria dizer: “O anúncio deveria dizer o mesmo que o texto visível”, ou similar\.$/u);
+  assert.doesNotMatch(ended, /\.”|\.\.$/u);
+  assert.match(tabReadingFindingText([row('Mais detalhes sobre vacinação')]), /O que deveria dizer: “Mais detalhes sobre vacinação”, ou similar\.$/u);
+  // Os outros sinais fazem parte da sugestão e ficam dentro das aspas.
+  assert.match(tabReadingFindingText([row('Abrir menu?')]), /“Abrir menu\?”, ou similar\.$/u);
+  assert.match(tabReadingFindingText([row('Atenção!')]), /“Atenção!”, ou similar\.$/u);
+  assert.match(tabReadingFindingText([row('Mais…')]), /“Mais…”, ou similar\.$/u);
+  assert.match(tabReadingFindingText([row('Continua...')]), /“Continua\.\.\.”, ou similar\.$/u);
+  // Espaços sobrando e um ponto isolado não viram sugestão.
+  assert.match(tabReadingFindingText([row('  Abrir   menu.  ')]), /O que deveria dizer: “Abrir menu”, ou similar\.$/u);
+  assert.doesNotMatch(tabReadingFindingText([row('.')]), /O que deveria dizer/u);
 });

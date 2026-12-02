@@ -31,6 +31,16 @@ export const CONSUMER_ACCESSIBILITY_FIXED_BASIS = deepFreeze({
   ]
 });
 
+/**
+ * Artigos do CDC citados no TEXTO PARA CITAÇÃO de cada constatação (1.2.1): direito à informação
+ * adequada e acessível (art. 6º, III e parágrafo único), outros direitos decorrentes de normas
+ * técnicas (art. 7º, caput) e prática abusiva de oferecer serviço em desacordo com norma técnica
+ * (art. 39, VIII). É a frase pronta que quem fiscaliza cola em ofício ou auto; mora aqui, numa
+ * constante única, para a citação simples e a consolidada não divergirem. Não substitui a base
+ * fixa acima (`CONSUMER_ACCESSIBILITY_FIXED_BASIS`), que continua sendo a de “Método e limites”.
+ */
+export const CONSUMER_CITATION_ARTICLES = 'art. 6º, III e parágrafo único; art. 7º, caput; e art. 39, VIII, da Lei nº 8.078/1990';
+
 /** Brazilian legal references are isolated from foreign technical benchmarks. */
 export const BRAZILIAN_LEGAL_BASIS = deepFreeze({
   consumerAccessibilityFixed: CONSUMER_ACCESSIBILITY_FIXED_BASIS

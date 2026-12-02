@@ -12,12 +12,12 @@
       <h1 class="review-page-title">Relatório de auditoria de acessibilidade</h1>
       <p id="review-status" tabindex="-1">Carregando a auditoria.</p>
       <div id="report-root"></div>
-      <div class="review-controls">
-        <div class="review-controls__field">
-          <label for="review-evaluator">Nome da pessoa avaliadora</label>
-          <p id="review-evaluator-hint" class="review-controls__hint">Obrigatório para responder. Vai junto de cada resposta no relatório.</p>
-          <input id="review-evaluator" autocomplete="name" required maxlength="160" aria-describedby="review-evaluator-hint">
-        </div>
+      <div class="review-evaluator" data-review-evaluator-field hidden>
+        <label for="review-evaluator">Nome da pessoa avaliadora</label>
+        <p id="review-evaluator-hint" class="review-evaluator__hint">Obrigatório para responder. Vai junto de cada resposta no relatório.</p>
+        <input id="review-evaluator" autocomplete="name" required maxlength="160" aria-describedby="review-evaluator-hint">
+      </div>
+      <div class="review-controls" hidden>
         <div class="review-controls__actions">
           <button id="return-to-page" type="button" disabled>Voltar à página auditada e ao painel</button>
           <button id="regenerate-report" type="button">Gerar relatório atualizado</button>

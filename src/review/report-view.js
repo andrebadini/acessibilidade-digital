@@ -12,6 +12,8 @@ import { projectReviewHistory } from '../core/report/human-review-presentation.j
 import { buildFindingsBoard } from '../core/report/findings-board.js';
 import { compareItemIds, formatLocalInstant } from '../core/report/lay-review.js';
 import { projectTabReading } from '../core/report/tab-reading-plan.js';
+import { buildFindingsCitationText, FINDINGS_CITATION_TEXT_EMPTY } from '../core/report/findings-citation-text.js';
+import { buildArtifactBaseName } from '../browser/download-artifacts.js';
 import {
   buildLeanReportTree, evidenceGalleryEntry, leanEvidenceMedia, leanTreeToDom, LEAN_GALLERY_LIMIT, LEAN_SECTION_TITLES,
 } from '../core/report/lean-report.js';
@@ -477,6 +479,87 @@ function downloadEvidencePng(document, evidence) {
   return true;
 }
 
+/**
+ * Nome do arquivo de texto das constatações, no padrão dos demais downloads da auditoria
+ * (`audita-<auditoria>-<instante>`), com o sufixo que diz o que ele contém.
+ */
+export function findingsCitationTextFileName(auditId, now = new Date()) {
+  try {
+    return `${buildArtifactBaseName(auditId, now.toISOString())}-constatacoes.txt`;
+  } catch {
+    return 'audita-constatacoes.txt';
+  }
+}
+
+/**
+ * Baixa o texto como arquivo pela própria página do relatório: Blob `text/plain;charset=utf-8` e âncora
+ * com `download`, o mesmo caminho do PNG das fichas (conferido no Chrome real pelo E2E
+ * `findings-citation-text-mv3`). Não passa pelo pipeline de exportação do worker: o arquivo não é um dos
+ * quatro formatos com recibo, e “Baixar todos os formatos” continua como está.
+ */
+function downloadTextFile(document, fileName, text) {
+  const urlApi = typeof URL === 'undefined' ? null : URL;
+  if (typeof text !== 'string' || !text || typeof Blob !== 'function' || typeof urlApi?.createObjectURL !== 'function' ||
+    typeof document?.createElement !== 'function') return false;
+  let url;
+  try {
+    url = urlApi.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  } catch {
+    return false;
+  }
+  const link = document.createElement('a');
+  link.setAttribute('href', url);
+  link.setAttribute('download', fileName);
+  link.setAttribute('rel', 'noopener');
+  document.body?.append?.(link);
+  link.click?.();
+  link.remove?.();
+  if (typeof setTimeout === 'function') setTimeout(() => urlApi.revokeObjectURL?.(url), 30_000);
+  else urlApi.revokeObjectURL?.(url);
+  return true;
+}
+
+/**
+ * Opção “Baixar texto das constatações (TXT)”: o texto para citação de cada desconformidade, para colar
+ * em ofício, notificação ou auto. Parte dos MESMOS dados dos cartões desenhados nesta montagem
+ * (`tree.data`): como a tela é remontada a cada resposta gravada, o botão da tela é sempre o da visão
+ * atual e o arquivo reflete o relatório no momento do clique.
+ */
+function citationTextOption(document, view, data) {
+  const { text, count } = buildFindingsCitationText(data);
+  const option = element(document, 'div', undefined, 'export-format-option');
+  option.setAttribute('data-report-citation-text-option', '');
+  const button = element(document, 'button', 'Baixar texto das constatações (TXT)', 'button button--secondary');
+  button.setAttribute('type', 'button');
+  button.setAttribute('data-report-citation-text-download', '');
+  const helpId = 'export-citation-text-help';
+  const descriptionNode = element(document, 'small', 'Texto para citação de cada desconformidade, para colar em ofício, notificação ou auto.', 'export-format-description');
+  descriptionNode.setAttribute('id', helpId);
+  option.append(button, descriptionNode);
+  button.setAttribute('aria-describedby', helpId);
+  const result = element(document, 'span', '', 'export-format-result');
+  result.setAttribute('data-report-citation-text-result', '');
+  result.setAttribute('aria-live', 'polite');
+  if (count === 0) {
+    button.disabled = true;
+    button.setAttribute('aria-disabled', 'true');
+    const reason = element(document, 'span', FINDINGS_CITATION_TEXT_EMPTY, 'export-format-unavailable');
+    reason.setAttribute('data-report-citation-text-unavailable', '');
+    reason.setAttribute('id', 'export-citation-text-unavailable');
+    option.append(reason);
+    button.setAttribute('aria-describedby', `${helpId} export-citation-text-unavailable`);
+  } else {
+    button.addEventListener('click', () => {
+      const started = downloadTextFile(document, findingsCitationTextFileName(view.auditId), text);
+      result.textContent = started
+        ? `Texto baixado, com ${count === 1 ? '1 constatação' : `${count} constatações`}. Ele está na pasta de downloads do navegador.`
+        : 'O texto não foi baixado: o navegador não deixou criar o arquivo. Use “Copiar texto para citação” em cada cartão.';
+    });
+  }
+  option.append(result);
+  return option;
+}
+
 function escapeForRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 }
@@ -599,7 +682,7 @@ function evidenceGallery(document, view, images) {
   return gallery;
 }
 
-function exportActions(document, view, onExport) {
+function exportActions(document, view, onExport, data) {
   const actions = element(document, 'section', undefined, 'report-actions');
   actions.setAttribute('data-report-executive-actions', '');
   actions.setAttribute('aria-labelledby', 'report-actions-title');
@@ -647,6 +730,9 @@ function exportActions(document, view, onExport) {
     option.append(result);
     exportGroup.append(option);
   }
+  // Fora do laço dos quatro formatos de propósito: não é exportação do worker, não tem recibo e não
+  // entra em “Baixar todos os formatos” nem na exclusão após baixar os quatro arquivos.
+  exportGroup.append(citationTextOption(document, view, data));
   const allRow = element(document, 'div', undefined, 'export-all');
   const exportButton = element(document, 'button', 'Baixar todos os formatos', 'button button--secondary');
   exportButton.setAttribute('type', 'button');
@@ -714,7 +800,7 @@ export function renderReportView({ view, document, onExport, onHighlightIntent =
   const images = cropImageRegistry(document);
   const tree = buildLeanReportTree(view, { mode: 'app', images, highlight: onHighlightIntent !== null, evidenceOnlyMessage });
   root.append(leanTreeToDom(document, tree.header));
-  root.append(exportActions(document, view, onExport));
+  root.append(exportActions(document, view, onExport, tree.data));
   root.append(leanTreeToDom(document, tree.navigation));
   for (const [index, sectionTree] of tree.sections.entries()) {
     const node = leanTreeToDom(document, sectionTree);

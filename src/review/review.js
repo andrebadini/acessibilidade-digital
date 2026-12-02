@@ -32,6 +32,7 @@ import {
   buildTabReadingPlan, tabReadingProgress, tabReadingRowLabel,
   TAB_READING_ANSWER_TEXT, TAB_READING_ANSWERS, TAB_READING_HINT_LABEL, TAB_READING_INTRO,
   TAB_READING_LISTEN_LABEL, TAB_READING_NO_VOICE_MESSAGE, TAB_READING_QUESTION, TAB_READING_SECTION_TITLE,
+  TAB_READING_SHOULD_SAY_HINT, tabReadingShouldSayText,
 } from '../core/report/tab-reading-plan.js';
 import { createSpeaker } from '../reader/speech.js';
 import { describeExportDelivery, exportDeliveryText } from '../export/export-outcome-message.js';
@@ -41,6 +42,10 @@ import { describeExportDelivery, exportDeliveryText } from '../export/export-out
 const list = document.querySelector('#review-list');
 const reportRoot = document.querySelector('#report-root');
 const reviewControls = document.querySelector('.review-controls');
+// Nome da pessoa avaliadora (1.2.1): bloco próprio, levado para logo acima de "Baixar relatório" a cada
+// montagem. É sempre o MESMO nó (o do HTML), então o nome digitado não se perde quando o relatório é
+// remontado depois de uma resposta.
+const evaluatorField = document.querySelector('[data-review-evaluator-field]');
 const status = document.querySelector('#review-status');
 const evaluator = document.querySelector('#review-evaluator');
 const returnToPage = document.querySelector('#return-to-page');
@@ -633,7 +638,10 @@ function modelLookups(model) {
 function mountReportView(view) {
   const previousTarget = reportRoot.querySelector('[data-review-controls-target]');
   const focused = document.activeElement;
-  const restoreFocus = focused && (list.contains(focused) || reviewControls.contains(focused));
+  const restoreFocus = focused && (list.contains(focused) || reviewControls.contains(focused) || evaluatorField.contains(focused));
+  // Mover o campo tira o foco dele; o cursor de quem está digitando o nome volta para o mesmo lugar.
+  const caret = focused === evaluator
+    ? [evaluator.selectionStart, evaluator.selectionEnd, evaluator.selectionDirection ?? 'none'] : null;
   const report = renderReportView({
     view, document, onExport: options => { void requestExport(options); },
     onHighlightIntent: reportSessionState === 'result' ? value => {
@@ -647,7 +655,16 @@ function mountReportView(view) {
   // Keep the actual forms: notes, pending buttons and their handlers are not rebuilt.
   reviewTarget.parentElement.insertBefore(reviewControls, reviewTarget);
   reviewTarget.append(list);
+  // O nome vem antes de "Baixar relatório", logo depois do cabeçalho: é o primeiro dado que a pessoa
+  // informa e vai junto de cada resposta (e do texto para citação das revisões humanas).
+  const executiveActions = report.querySelector('[data-report-executive-actions]');
+  if (executiveActions?.parentElement) executiveActions.parentElement.insertBefore(evaluatorField, executiveActions);
+  else report.prepend(evaluatorField);
   reportRoot.replaceChildren(report);
+  // Só com o relatório montado: durante "Carregando a auditoria." e nos estados de erro o nome e os
+  // botões ficam ocultos, porque não há relatório a que eles se refiram.
+  evaluatorField.hidden = false;
+  reviewControls.hidden = false;
   evidenceAnchorById = new Map(view.technicalEvidence.map((evidence, index) =>
     [evidence.evidenceId, `report-evidence-${index + 1}`]));
   reportViewLimitations = view.executive.limitations;
@@ -657,6 +674,9 @@ function mountReportView(view) {
   });
   refreshAllReportHighlightControls();
   if (restoreFocus) focused.focus({ preventScroll: true });
+  if (caret && document.activeElement === evaluator) {
+    try { evaluator.setSelectionRange(...caret); } catch { /* campo sem seleção: o foco basta */ }
+  }
 }
 
 async function refreshCommittedReport(committed) {
@@ -2239,7 +2259,9 @@ function tabReadingAnsweredLine(row) {
   wrap.append(el('p', TAB_READING_ANSWER_TEXT[decision.answer] ?? `Sua resposta: ${ANSWER_LABELS[decision.answer]}.`));
   wrap.append(el('p', `${decision.evaluator}, ${formatLocalInstant(decision.decidedAt, auditModel.timezone)}${revisions}.`, 'lay-answered-meta'));
   if (decision.note) {
-    wrap.append(el('p', `${decision.answer === 'não conforme' ? 'O que deveria dizer' : 'Observação'}: ${decision.note}`, 'lay-answered-note'));
+    // Com “Não”, a mesma frase do relatório: `“…”, ou similar.` (a sugestão é uma forma possível).
+    const noteLine = decision.answer === 'não conforme' ? tabReadingShouldSayText(decision.note) : `Observação: ${decision.note}`;
+    if (noteLine) wrap.append(el('p', noteLine, 'lay-answered-note'));
   }
   wrap.append(button('Rever resposta', 'lay-revise', () => {
     layState.tabRevising.add(row.occurrenceId);
@@ -2248,6 +2270,10 @@ function tabReadingAnsweredLine(row) {
   }));
   return wrap;
 }
+
+// Ids das dicas de “O que deveria dizer?”: a tabela é redesenhada a cada resposta e um contador garante
+// id único sem depender do id da ocorrência (que pode ter caracteres impróprios para um id de HTML).
+let tabShouldSayHintSerial = 0;
 
 function tabReadingAnswerForm(row) {
   const form = el('div', undefined, 'lay-answer-form');
@@ -2263,6 +2289,12 @@ function tabReadingAnswerForm(row) {
   findingText.maxLength = 4000;
   findingText.value = layState.tabDrafts.get(row.occurrenceId) ?? '';
   findingText.setAttribute('aria-label', `O que deveria dizer no lugar do anúncio atual — ${tabReadingRowLabel(row)}`);
+  // A dica avisa que a sugestão vira “…, ou similar” no relatório: quem escreve não precisa acertar a
+  // frase exata. `aria-describedby` faz o leitor de tela ler a dica ao entrar no campo.
+  const shouldSayHint = el('p', TAB_READING_SHOULD_SAY_HINT, 'lay-hint');
+  const shouldSayHintId = `lay-tab-should-say-hint-${++tabShouldSayHintSerial}`;
+  shouldSayHint.setAttribute('id', shouldSayHintId);
+  findingText.setAttribute('aria-describedby', shouldSayHintId);
   findingText.addEventListener('input', () => layState.tabDrafts.set(row.occurrenceId, findingText.value));
   findingLabel.append(findingText);
   const actions = el('div', undefined, 'lay-finding-actions');
@@ -2276,7 +2308,7 @@ function tabReadingAnswerForm(row) {
       focusTabReadingRow(fresh, row.occurrenceId, 'answers');
     }),
   );
-  finding.append(findingLabel, el('p', 'Deixando em branco, a constatação diz apenas que o anúncio não corresponde ao elemento.', 'lay-hint'), actions);
+  finding.append(findingLabel, shouldSayHint, el('p', 'Deixando em branco, a constatação diz apenas que o anúncio não corresponde ao elemento.', 'lay-hint'), actions);
   for (const option of TAB_READING_ANSWERS) {
     const choice = button(option.label, `lay-answer lay-answer--${option.tone}`, event => {
       if (option.answer === 'não conforme') {

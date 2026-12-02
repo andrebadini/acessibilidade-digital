@@ -316,6 +316,12 @@ test('“Não” abre o campo opcional do que deveria dizer e só grava no botã
   assert.equal(api.context.saved.length, 0, 'abrir o campo não grava nada');
   const field = descendants(cell).find(node => node.tagName === 'textarea');
   assert.equal(field.getAttribute('aria-label'), 'O que deveria dizer no lugar do anúncio atual — Tab 2, campo de texto sem nome');
+  // A dica curta, ligada por aria-describedby, avisa que a sugestão vira “…, ou similar” no relatório.
+  const hintId = field.getAttribute('aria-describedby');
+  assert.ok(hintId, 'o campo aponta para a dica');
+  const hint = descendants(cell).find(node => node.getAttribute('id') === hintId);
+  assert.equal(hint?.textContent, 'Escreva uma sugestão; o relatório registra como “…, ou similar”.');
+  assert.ok(descendants(cell).some(node => node.tagName === 'label' && /^O que deveria dizer\? \(opcional\)/u.test(node.textContent ?? '')), 'o rótulo continua o mesmo');
   field.value = 'Campo de busca, caixa de texto';
   field.dispatch('input');
   const register = descendants(cell).find(node => node.textContent === 'Registrar “Não”');
@@ -351,7 +357,7 @@ test('a linha respondida mostra a resposta, o estado de cor e o que deveria dize
   const answeredWrap = node => descendants(cellOf(node, 'Pergunta')).find(child => (child.attributes.class ?? '').includes('lay-answered'));
   assert.equal(answeredWrap(second).getAttribute('data-lay-answer'), 'não conforme');
   assert.equal(answeredWrap(third).getAttribute('data-lay-answer'), 'não foi possível determinar');
-  assert.match(texts(cellOf(second, 'Pergunta')), /O que deveria dizer: Campo de busca, caixa de texto/u);
+  assert.match(texts(cellOf(second, 'Pergunta')), /O que deveria dizer: “Campo de busca, caixa de texto”, ou similar\./u);
   assert.ok(descendants(cellOf(second, 'Pergunta')).some(node => node.textContent === 'Rever resposta'));
   // O progresso acompanha: dois de três conferidos.
   assert.equal(descendants(section).find(node => node.getAttribute('data-tab-reading-progress')).getAttribute('data-tab-reading-progress'), '2/3');
