@@ -25,7 +25,7 @@ import {
   shouldPreserveExportTabAndLease,
 } from './export-page-failure-policy.js';
 import { awaitExportCompletionAcknowledgement } from './export-completion.js';
-import { describeExportDelivery } from './export-outcome-message.js';
+import { describeExportDelivery, describeExportPageFailure } from './export-outcome-message.js';
 import {
   advancePendingReportReservation,
   isPendingReportReservationError,
@@ -56,6 +56,9 @@ let leaseClaimed = false;
 let completionPending = false;
 let blobLifecycle = null;
 let requestedFormats = EXPORT_FORMATS_V1;
+// Etapa em que a aba está. Uma falha diz à pessoa (aqui e na aba do relatório) qual formato não saiu e
+// onde parou; antes toda falha virava "Não foi possível preparar os arquivos do relatório".
+let stage = 'connect';
 
 function sendWorkerRequest(message) {
   return new Promise(resolve => {
@@ -111,6 +114,7 @@ async function start() {
     !/^[1-9][0-9]*$/u.test(connected.attemptId ?? '')) throw new TypeError('Exportação não autorizada.');
   exportAttempt = Number(connected.attemptId);
   if (connected.formats !== undefined) requestedFormats = canonicalExportFormatsV1(connected.formats);
+  stage = 'revision';
   leaseOwnerId = deriveExportLeaseOwner(auditId, connected.attemptId);
   const blobClient = createExportBlobUrlClientV1({
     runtime: chrome.runtime, urlApi: globalThis.URL, auditId, sessionCapabilityId: connected.sessionCapabilityId,
@@ -127,8 +131,10 @@ async function generate(connected) {
   if (!snapshot?.model || snapshot.revision !== connected.expectedRevision || storedRevision?.modelRevision !== connected.expectedRevision) {
     throw new Error('A revisão autorizada não está mais disponível.');
   }
+  stage = 'integrity';
   const verified = await verifyAuditIntegritySnapshot(createAuditModel(storedRevision.model));
   if (verified.integrity.canonicalModelHash !== storedRevision.modelHash || verified.auditId !== auditId) throw new Error('Integridade da revisão negada.');
+  stage = 'prepare';
   const summary = await buildCompleteReportSummary({
     model: verified, executionCheckpoint: storedRevision.checkpoint, inventory,
   });
@@ -136,6 +142,7 @@ async function generate(connected) {
   sourceModel = verified;
   sourceRevision = snapshot.revision;
   sourceSnapshotCapability = snapshot.capability;
+  stage = 'claim';
   const latest = await store.getLatest();
   latestState = { ...(latest?.auditId === auditId ? latest : {}), auditId, exportStatus: 'running', exportRevision: sourceRevision,
     exportAttempt, leaseOwnerId, message: 'Gerando os arquivos do relatório.' };
@@ -143,6 +150,7 @@ async function generate(connected) {
     ownerId: leaseOwnerId, exportAttempt, now: new Date().toISOString(), ttlMs: EXPORT_LEASE_TTL_MS, latestState,
   });
   leaseClaimed = true;
+  stage = 'previous-downloads';
   await reconcileStaleDownloads(await store.getExportDeliveryJournal(auditId), downloadsAdapter,
     (entry, outcome) => store.resolveExportDelivery(auditId, { ...entry, now: new Date().toISOString(), outcome }),
     { auditId });
@@ -150,6 +158,7 @@ async function generate(connected) {
     ownerId: leaseOwnerId, exportAttempt, now: new Date().toISOString(), ttlMs: EXPORT_LEASE_TTL_MS,
     latestState: { ...latestState, exportStatus: 'delivering', message: 'Transferindo os arquivos do relatório.' },
   });
+  stage = 'generate';
   const formatNames = requestedFormats.map(format => format.toUpperCase()).join(', ');
   status.textContent = `Gerando os arquivos pedidos (${formatNames}). Isso pode levar alguns minutos.`;
   const result = await runReportExport({
@@ -175,6 +184,7 @@ async function generate(connected) {
           ...(downloadId === undefined ? {} : { downloadId }), mimeType, byteSize, sha256, state });
     },
   });
+  stage = 'record';
   const persisted = await persistExportSuccess(createExportSuccessRequest({ auditId, result, latest: latestState }), store);
   leaseClaimed = false;
   completionPending = true;
@@ -227,6 +237,7 @@ async function fail(error) {
     status.textContent = 'A limpeza de um download anterior continua pendente; esta aba e sua exclusividade foram preservadas.';
     const recovered = await recoverPendingDownloadCleanup(error);
     if (!recovered) {
+      notifyReportOfFailure('previous-downloads');
       showOutcome({
         tone: 'error',
         headline: 'A limpeza de um download anterior não terminou.',
@@ -241,37 +252,37 @@ async function fail(error) {
 }
 
 async function persistFailureOutcome(error) {
-  let message = 'Não foi possível preparar os artefatos do relatório.';
   const busy = isAuditExportLeaseConflict(error);
   const invalidated = isAuditRevisionConflict(error);
   if (leaseClaimed && sourceModel && sourceSnapshotCapability) {
     try {
-      const persisted = await persistExportFailure(createExportFailureRequest({
+      await persistExportFailure(createExportFailureRequest({
         snapshotCapability: sourceSnapshotCapability, leaseOwnerId, exportAttempt, latest: latestState,
       }), store);
-      message = persisted.latest.message;
-    } catch { /* preserve fixed limitation */ }
+    } catch { /* o recibo de falha é melhor esforço; a tela abaixo diz a etapa de qualquer forma */ }
   }
-  if (busy) {
-    // A falha fica visível nesta aba, com o que fazer, em vez de a aba sumir sem explicação.
-    showOutcome({
-      tone: 'error',
-      headline: 'Este relatório já está sendo gerado em outra aba.',
-      lines: [message],
-      guidance: 'Aguarde os arquivos terminarem de baixar e exporte novamente depois.',
-    });
-    return;
-  }
-  if (invalidated) {
-    showOutcome({
-      tone: 'error',
-      headline: 'A auditoria foi atualizada durante a exportação.',
-      lines: ['A versão mais nova foi preservada e os arquivos desta tentativa não foram baixados.'],
-      guidance: 'Volte à aba do relatório para conferir a versão atual e exportar de novo.',
-    });
-    return;
-  }
-  showOutcome(describeExportDelivery({ exportStatus: 'failed', message }));
+  // Uma revisão superada antes de a geração começar é a resposta gravada depois do pedido; durante a
+  // geração, é a resposta gravada enquanto o arquivo era produzido. As duas pedem só um novo pedido.
+  const failedStage = busy ? 'busy'
+    : invalidated ? (['revision', 'integrity', 'prepare', 'claim'].includes(stage) ? 'revision' : 'interrupted')
+      : stage;
+  notifyReportOfFailure(failedStage);
+  showOutcome(describeExportPageFailure({ stage: failedStage, requestedFormats }));
+}
+
+// A aba do relatório só lia o recibo durável, e uma falha antes da reserva (ou com o recibo apagado por
+// uma resposta gravada no meio) nunca chegava lá: a tela esperava 5 minutos e dizia só que a geração
+// "não foi confirmada". O aviso leva apenas a auditoria, a tentativa e a etapa — sem dado da página.
+function notifyReportOfFailure(failedStage) {
+  if (!auditId) return;
+  try {
+    // Sem tentativa (a autorização da aba falhou), o relatório só aceita o aviso enquanto espera um pedido.
+    chrome.runtime.sendMessage({
+      type: 'AUDITA_EXPORT_PAGE_FAILED', auditId,
+      attemptId: Number.isSafeInteger(exportAttempt) ? String(exportAttempt) : null, stage: failedStage,
+      formats: requestedFormats.join(','),
+    }, () => { void chrome.runtime.lastError; });
+  } catch { /* o recibo durável e o prazo da aba do relatório continuam valendo */ }
 }
 
 async function recoverPendingReportReservation(error) {

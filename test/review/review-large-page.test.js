@@ -19,18 +19,27 @@ function functionSources(names) {
   return names.map(functionSource).join('\n');
 }
 
-test('um pedido de relatório durante outra geração diz que há uma em andamento', () => {
-  const context = {};
-  runInNewContext(`${functionSource('describeExportFailure')}\nthis.describeExportFailure = describeExportFailure;`, context);
-  assert.match(context.describeExportFailure('EXPORT_ALREADY_ACTIVE'), /Já há uma geração do relatório em andamento/u);
+test('um pedido de relatório durante outra geração diz que há uma em andamento', async () => {
+  const { describeExportRequestFailure, exportDeliveryText } = await import('../../src/export/export-outcome-message.js');
+  const describe = code => exportDeliveryText(describeExportRequestFailure(code));
+  assert.match(describe('EXPORT_ALREADY_ACTIVE'), /já há uma geração do relatório em andamento/u);
   // A aba de exportação é criada em segundo plano e NÃO fecha sozinha: a frase diz onde ela está e o
   // que a pessoa faz, sem prometer um fechamento que não acontece.
-  assert.doesNotMatch(context.describeExportFailure('EXPORT_ALREADY_ACTIVE'), /fecha sozinha/u);
-  assert.match(context.describeExportFailure('EXPORT_ALREADY_ACTIVE'), /“Gerando relatório” aberta em segundo plano/u);
-  assert.match(context.describeExportFailure('EXPORT_ALREADY_ACTIVE'), /feche essa aba e peça o relatório outra vez/u);
-  assert.match(context.describeExportFailure('EXPORT_LEASE_DENIED'), /ainda está terminando/u);
-  assert.equal(context.describeExportFailure('REPORT_OPERATION_FAILED'), 'Não foi possível gerar o relatório atualizado.');
-  assert.equal(context.describeExportFailure(undefined), 'Não foi possível gerar o relatório atualizado.');
+  assert.doesNotMatch(describe('EXPORT_ALREADY_ACTIVE'), /fecha sozinha/u);
+  assert.match(describe('EXPORT_ALREADY_ACTIVE'), /“Gerando relatório” aberta em segundo plano/u);
+  assert.match(describe('EXPORT_ALREADY_ACTIVE'), /feche a aba “Gerando relatório” e peça o relatório outra vez/u);
+  assert.match(describe('EXPORT_LEASE_DENIED'), /ainda está terminando/u);
+  // 1.2.1: a frase genérica sozinha não aparece mais — código desconhecido ou sem resposta também dizem
+  // a etapa e o que fazer.
+  for (const code of ['REPORT_OPERATION_FAILED', undefined, null]) {
+    const text = describe(code);
+    assert.notEqual(text, 'Não foi possível gerar o relatório atualizado.');
+    assert.match(text, /Etapa: no pedido do download/u);
+    assert.match(text, /Recarregue esta aba do relatório/u);
+  }
+  // A tela do relatório usa esse texto em toda recusa do pedido.
+  assert.match(source, /showExportOutcome\(describeExportRequestFailure\(response\?\.code \?\? null, requestedFormats \?\? undefined\)\)/u);
+  assert.doesNotMatch(source, /'Não foi possível gerar o relatório atualizado\.'/u);
 });
 
 class Node {

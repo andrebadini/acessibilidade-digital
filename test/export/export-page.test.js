@@ -118,6 +118,7 @@ async function exportPageFixture(t, { closeFails = false, completionFails = fals
       };
     },
     createExportFailureRequest: value => value,
+    describeExportPageFailure: ({ stage }) => ({ tone: 'error', headline: `falha: ${stage}`, lines: [], guidance: null }),
     persistExportFailure: async () => { calls.push('failure'); return { latest: { message: 'Exportação interrompida.' } }; },
     awaitExportCompletionAcknowledgement: async () => { if (completionFails) throw new Error('ack unavailable'); },
     isAuditExportLeaseConflict: () => false, isAuditRevisionConflict: () => false,
@@ -285,7 +286,9 @@ test('internal export page authenticates first, rebuilds one stored revision and
   assert.doesNotMatch(script.slice(script.indexOf('async function persistFailureOutcome'),
     script.indexOf('async function recoverPendingReportReservation')), /closeOwnTab/u);
   assert.match(script, /showOutcome\(describeExportDelivery\(persisted\?\.latest, requestedFormats\)\)/u);
-  assert.match(script, /describeExportDelivery\(\{ exportStatus: 'failed', message \}\)/u);
+  // Toda falha diz o formato e a etapa, aqui e na aba do relatório (aviso AUDITA_EXPORT_PAGE_FAILED).
+  assert.match(script, /showOutcome\(describeExportPageFailure\(\{ stage: failedStage, requestedFormats \}\)\)/u);
+  assert.match(script, /notifyReportOfFailure\(failedStage\)/u);
   assert.match(script, /connected\.formats !== undefined[\s\S]*canonicalExportFormatsV1\(connected\.formats\)/u,
     'a export tab must honour the formats the worker authorized, keeping the four as the legacy default');
   assert.match(script, /formats: requestedFormats/u, 'the request must pass the authorized format subset to the generator');
