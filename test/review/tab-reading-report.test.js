@@ -46,7 +46,7 @@ test('o HTML e o PDF entregues mostram a seção, o progresso e as linhas respon
     assert.equal((html.match(/data-report-tab-answer="conforme"/gu) ?? []).length, 1);
     assert.equal((html.match(/data-report-tab-answer="não conforme"/gu) ?? []).length, 1);
     assert.equal((html.match(/data-report-tab-answer="não foi possível determinar"/gu) ?? []).length, 1);
-    assert.ok(html.includes('O que deveria dizer:'));
+    assert.ok(html.includes('O que deveria dizer: “Campo de busca, caixa de texto”, ou similar.'), 'a sugestão sai como “…”, ou similar');
     assert.ok(html.includes('Campo de busca, caixa de texto'));
     // A frase da resposta é a mesma da caixa colorida da verificação guiada: nesta seção o rótulo técnico
     // ("Não conforme (não atende ao item)") não aparece — ele continua sendo o rótulo das fichas de
@@ -100,7 +100,7 @@ test('a constatação do tema é um parágrafo só, nomeando todos os pontos com
     assert.ok(finding.includes('Em 2 pontos da sequência de Tab'));
     assert.ok(finding.includes('Tab 1, botão “Buscar”'));
     assert.ok(finding.includes('Tab 2, campo de texto sem nome'));
-    assert.ok(finding.includes('O que deveria dizer: “Botão Buscar”'));
+    assert.ok(finding.includes('O que deveria dizer: “Botão Buscar”, ou similar.'));
     assert.ok(!finding.includes('Tab 3'));
     // O item normativo e a evidência são citados uma vez, no quadro de constatações, e não aqui.
     assert.ok(!finding.includes('ABNT NBR 17225:2025'));

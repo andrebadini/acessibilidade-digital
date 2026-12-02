@@ -14,7 +14,7 @@ import { IMPACT_LABELS } from './impact-labels.js';
 import { EVIDENCE_TREATMENTS_V1, GUIDED_REVIEW_TREATMENT_V1, EVIDENCE_FICHE_TREATMENT_V1 } from './evidence-treatment.js';
 import { evidenceCaptureSize, evidenceHighlight } from './evidence-highlight.js';
 import { EVIDENCE_CROP_PAGE_ORIGIN_ARIA, evidenceMediaParts, integralCropSource, elementCropSource } from './evidence-crop.js';
-import { TAB_READING_QUESTION, TAB_READING_SECTION_TITLE } from './tab-reading-text.js';
+import { TAB_READING_QUESTION, TAB_READING_SECTION_TITLE, tabReadingShouldSayText } from './tab-reading-text.js';
 import { decodePngDataUrl } from '../evidence/png.js';
 import { ANSWER_LABELS, compareItemIds, describeEvidenceElement, formatLocalInstant } from './lay-review.js';
 import { consolidatedCitationParagraph, GENERIC_AUTOMATIC_FINDING, scoreboardSentence } from './findings-board.js';
@@ -783,7 +783,7 @@ function reviewTree(data, view, options) {
           h('td', {}, `Tab ${row.number}`),
           h('td', {}, h('figure', { class: 'review-thumb-figure' }, tabThumb(row),
             h('figcaption', {}, row.name ? `${row.kind ?? 'elemento'} “${row.name}”` : `${row.kind ?? 'elemento'} sem nome`))),
-          answerCell({ answer: row.answerLabel ?? row.answer, answerKey: row.answer, note: row.note ? `O que deveria dizer: “${row.note}”` : '' }),
+          answerCell({ answer: row.answerLabel ?? row.answer, answerKey: row.answer, note: tabReadingShouldSayText(row.note) }),
           h('td', {}, [row.evaluator, row.decidedAtLabel].filter(Boolean).join(', '))))))),
     review.tabFinding && review.tabRows.some(row => row.answer === 'não conforme')
       ? h('p', { class: 'tab-finding', 'data-report-tab-reading-finding': '' }, h('strong', {}, 'Constatação da leitura por Tab: '), review.tabFinding) : null) : null;

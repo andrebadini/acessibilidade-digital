@@ -32,6 +32,7 @@ import {
   buildTabReadingPlan, tabReadingProgress, tabReadingRowLabel,
   TAB_READING_ANSWER_TEXT, TAB_READING_ANSWERS, TAB_READING_HINT_LABEL, TAB_READING_INTRO,
   TAB_READING_LISTEN_LABEL, TAB_READING_NO_VOICE_MESSAGE, TAB_READING_QUESTION, TAB_READING_SECTION_TITLE,
+  TAB_READING_SHOULD_SAY_HINT, tabReadingShouldSayText,
 } from '../core/report/tab-reading-plan.js';
 import { createSpeaker } from '../reader/speech.js';
 import { describeExportDelivery, exportDeliveryText } from '../export/export-outcome-message.js';
@@ -2239,7 +2240,9 @@ function tabReadingAnsweredLine(row) {
   wrap.append(el('p', TAB_READING_ANSWER_TEXT[decision.answer] ?? `Sua resposta: ${ANSWER_LABELS[decision.answer]}.`));
   wrap.append(el('p', `${decision.evaluator}, ${formatLocalInstant(decision.decidedAt, auditModel.timezone)}${revisions}.`, 'lay-answered-meta'));
   if (decision.note) {
-    wrap.append(el('p', `${decision.answer === 'não conforme' ? 'O que deveria dizer' : 'Observação'}: ${decision.note}`, 'lay-answered-note'));
+    // Com “Não”, a mesma frase do relatório: `“…”, ou similar.` (a sugestão é uma forma possível).
+    const noteLine = decision.answer === 'não conforme' ? tabReadingShouldSayText(decision.note) : `Observação: ${decision.note}`;
+    if (noteLine) wrap.append(el('p', noteLine, 'lay-answered-note'));
   }
   wrap.append(button('Rever resposta', 'lay-revise', () => {
     layState.tabRevising.add(row.occurrenceId);
@@ -2248,6 +2251,10 @@ function tabReadingAnsweredLine(row) {
   }));
   return wrap;
 }
+
+// Ids das dicas de “O que deveria dizer?”: a tabela é redesenhada a cada resposta e um contador garante
+// id único sem depender do id da ocorrência (que pode ter caracteres impróprios para um id de HTML).
+let tabShouldSayHintSerial = 0;
 
 function tabReadingAnswerForm(row) {
   const form = el('div', undefined, 'lay-answer-form');
@@ -2263,6 +2270,12 @@ function tabReadingAnswerForm(row) {
   findingText.maxLength = 4000;
   findingText.value = layState.tabDrafts.get(row.occurrenceId) ?? '';
   findingText.setAttribute('aria-label', `O que deveria dizer no lugar do anúncio atual — ${tabReadingRowLabel(row)}`);
+  // A dica avisa que a sugestão vira “…, ou similar” no relatório: quem escreve não precisa acertar a
+  // frase exata. `aria-describedby` faz o leitor de tela ler a dica ao entrar no campo.
+  const shouldSayHint = el('p', TAB_READING_SHOULD_SAY_HINT, 'lay-hint');
+  const shouldSayHintId = `lay-tab-should-say-hint-${++tabShouldSayHintSerial}`;
+  shouldSayHint.setAttribute('id', shouldSayHintId);
+  findingText.setAttribute('aria-describedby', shouldSayHintId);
   findingText.addEventListener('input', () => layState.tabDrafts.set(row.occurrenceId, findingText.value));
   findingLabel.append(findingText);
   const actions = el('div', undefined, 'lay-finding-actions');
@@ -2276,7 +2289,7 @@ function tabReadingAnswerForm(row) {
       focusTabReadingRow(fresh, row.occurrenceId, 'answers');
     }),
   );
-  finding.append(findingLabel, el('p', 'Deixando em branco, a constatação diz apenas que o anúncio não corresponde ao elemento.', 'lay-hint'), actions);
+  finding.append(findingLabel, shouldSayHint, el('p', 'Deixando em branco, a constatação diz apenas que o anúncio não corresponde ao elemento.', 'lay-hint'), actions);
   for (const option of TAB_READING_ANSWERS) {
     const choice = button(option.label, `lay-answer lay-answer--${option.tone}`, event => {
       if (option.answer === 'não conforme') {
