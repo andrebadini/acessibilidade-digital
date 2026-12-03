@@ -2,11 +2,15 @@ name: Falso positivo ou falso negativo
 description: A extensão apontou uma falha que não existe, ou deixou de apontar uma que existe.
 labels: [regras]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado pelo relato! Use uma página de teste mínima: não inclua dados pessoais, URLs privadas ou capturas de sistemas internos.
   - type: input
     id: version
     attributes:
       label: Versão da extensão
-      placeholder: "1.1.63"
+      placeholder: "1.2.1"
     validations:
       required: true
   - type: dropdown
