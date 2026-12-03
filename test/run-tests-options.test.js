@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-import { createTestPlan, parseRunnerOptions, selectBatch } from '../scripts/run-tests.mjs';
+import { createReporterArgs, createTestPlan, parseRunnerOptions, selectBatch } from '../scripts/run-tests.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -14,17 +14,28 @@ function list(args) {
 }
 
 test('as opções do executor escolhem a fase e o lote sem ambiguidade', () => {
-  assert.deepEqual(parseRunnerOptions([]), { phase: 'todos', batch: null, list: false });
-  assert.deepEqual(parseRunnerOptions(['--somente-logicos']), { phase: 'logicos', batch: null, list: false });
+  assert.deepEqual(parseRunnerOptions([]), { phase: 'todos', batch: null, list: false, junit: null });
+  assert.deepEqual(parseRunnerOptions(['--somente-logicos', '--relatorio-junit=resultados/logicos.xml']),
+    { phase: 'logicos', batch: null, list: false, junit: 'resultados/logicos.xml' });
   assert.deepEqual(parseRunnerOptions(['--somente-e2e', '--lote=2/4', '--listar']),
-    { phase: 'e2e', batch: { index: 2, total: 4 }, list: true });
+    { phase: 'e2e', batch: { index: 2, total: 4 }, list: true, junit: null });
   for (const invalid of [
     ['--somente-logicos', '--somente-e2e'], ['--lote=1/2'], ['--somente-logicos', '--lote=1/2'],
     ['--somente-e2e', '--lote=3/2'], ['--somente-e2e', '--lote=0/2'], ['--somente-e2e', '--lote=1/2', '--lote=2/2'],
     ['--qualquer-coisa'], ['--somente-e2e', '--lote=1/'],
+    ['--relatorio-junit=x.xml'], ['--somente-e2e', '--relatorio-junit=../fora.xml'],
+    ['--somente-e2e', '--relatorio-junit=x.txt'], ['--somente-e2e', '--relatorio-junit='],
+    ['--somente-e2e', '--relatorio-junit=/tmp/fora.xml'],
   ]) {
     assert.throws(() => parseRunnerOptions(invalid), error => error.code === 'TEST_RUNNER_OPTION_INVALID', invalid.join(' '));
   }
+});
+
+test('o relatório JUnit é uma cópia: a saída normal continua no terminal', () => {
+  assert.deepEqual(createReporterArgs(null), []);
+  const args = createReporterArgs('resultados/e2e.xml');
+  assert.deepEqual(args.slice(0, 3), ['--test-reporter=spec', '--test-reporter-destination=stdout', '--test-reporter=junit']);
+  assert.equal(args[3], `--test-reporter-destination=${root}resultados/e2e.xml`);
 });
 
 test('os lotes dos E2E cobrem cada arquivo exatamente uma vez', () => {

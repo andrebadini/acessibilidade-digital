@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { readdir } from 'node:fs/promises';
+import { mkdir, readdir } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -119,13 +119,18 @@ export function createNodeTestArgs(files, { serial = false } = {}) {
 //   node scripts/run-tests.mjs --somente-e2e            só os E2E em Chrome real (em série)
 //   node scripts/run-tests.mjs --somente-e2e --lote=2/4 só o 2º de 4 lotes dos E2E (a CI roda os lotes em paralelo)
 //   node scripts/run-tests.mjs --listar [opções]        mostra os arquivos escolhidos, um por linha, sem rodar
+//   --relatorio-junit=resultados/x.xml                   além da saída normal, grava o resultado em JUnit XML
+//                                                        (com o arquivo e o tempo de cada teste); só com uma fase
 export function parseRunnerOptions(argv) {
   if (!Array.isArray(argv) || argv.some(value => typeof value !== 'string')) throw fixed('TEST_RUNNER_OPTION_INVALID');
   let phase = 'todos';
   let batch = null;
   let list = false;
+  let junit = null;
   for (const value of argv) {
     const batchMatch = /^--lote=([1-9][0-9]?)\/([1-9][0-9]?)$/u.exec(value);
+    // Caminho relativo à raiz do projeto, sem subir de pasta (nada de "/" no começo nem "..").
+    const junitMatch = /^--relatorio-junit=([A-Za-z0-9._-][A-Za-z0-9._/-]*\.xml)$/u.exec(value);
     if (value === '--somente-logicos' || value === '--somente-e2e') {
       const chosen = value === '--somente-logicos' ? 'logicos' : 'e2e';
       if (phase !== 'todos' && phase !== chosen) throw fixed('TEST_RUNNER_OPTION_INVALID');
@@ -136,11 +141,14 @@ export function parseRunnerOptions(argv) {
       if (index > total) throw fixed('TEST_RUNNER_OPTION_INVALID');
       batch = Object.freeze({ index, total });
     } else if (value === '--listar' && !list) list = true;
+    else if (junitMatch && junit === null && !junitMatch[1].split('/').includes('..')) junit = junitMatch[1];
     else throw fixed('TEST_RUNNER_OPTION_INVALID');
   }
   // Lote só faz sentido para os E2E: os lógicos já rodam em paralelo num único processo.
   if (batch !== null && phase !== 'e2e') throw fixed('TEST_RUNNER_OPTION_INVALID');
-  return Object.freeze({ phase, batch, list });
+  // O relatório JUnit é um arquivo por execução do node --test: com as duas fases, a segunda apagaria a primeira.
+  if (junit !== null && phase === 'todos') throw fixed('TEST_RUNNER_OPTION_INVALID');
+  return Object.freeze({ phase, batch, list, junit });
 }
 
 // Divide os E2E em lotes alternando os arquivos (1º arquivo no lote 1, 2º no lote 2, ...). A lista já
@@ -154,9 +162,20 @@ export function selectBatch(files, batch) {
   return Object.freeze(files.filter((_, position) => position % batch.total === batch.index - 1));
 }
 
-function runTests(files, { serial = false } = {}) {
-  if (!files.length) return Promise.resolve(0);
-  const args = createNodeTestArgs(files, { serial });
+// Saída normal (spec) no terminal e, se pedido, uma cópia em JUnit XML num arquivo.
+export function createReporterArgs(junit) {
+  if (junit === null) return Object.freeze([]);
+  return Object.freeze([
+    '--test-reporter=spec', '--test-reporter-destination=stdout',
+    '--test-reporter=junit', `--test-reporter-destination=${resolve(workspaceRoot, junit)}`,
+  ]);
+}
+
+async function runTests(files, { serial = false, junit = null } = {}) {
+  if (!files.length) return 0;
+  if (junit !== null) await mkdir(dirname(resolve(workspaceRoot, junit)), { recursive: true });
+  const [flag, ...rest] = createNodeTestArgs(files, { serial });
+  const args = [flag, ...createReporterArgs(junit), ...rest];
   return new Promise((resolvePromise, rejectPromise) => {
     const child = spawn(process.execPath, args, { cwd: workspaceRoot, env: process.env, shell: false, stdio: 'inherit' });
     child.once('error', rejectPromise);
@@ -177,8 +196,8 @@ async function main(argv) {
   if (options.batch !== null && serial.length === 0) throw fixed('TEST_RUNNER_EMPTY_BATCH');
   // As duas fases sempre executam, e o pior resultado é o que sai. Uma falha na fase paralela
   // não pode esconder regressões nos testes reais de Chrome, incluindo o percurso obrigatório.
-  const parallelStatus = await runTests(parallel);
-  const serialStatus = await runTests(serial, { serial: true });
+  const parallelStatus = await runTests(parallel, { junit: options.junit });
+  const serialStatus = await runTests(serial, { serial: true, junit: options.junit });
   return parallelStatus !== 0 ? parallelStatus : serialStatus;
 }
 
@@ -187,7 +206,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   catch (error) {
     process.stderr.write(`${error?.code || 'TEST_RUNNER_FAILED'}\n`);
     if (error?.code === 'TEST_RUNNER_OPTION_INVALID') {
-      process.stderr.write('Uso: node scripts/run-tests.mjs [--somente-logicos | --somente-e2e [--lote=N/TOTAL]] [--listar]\n');
+      process.stderr.write('Uso: node scripts/run-tests.mjs [--somente-logicos | --somente-e2e [--lote=N/TOTAL]] ' +
+        '[--relatorio-junit=arquivo.xml] [--listar]\n');
     }
     process.exitCode = 1;
   }
