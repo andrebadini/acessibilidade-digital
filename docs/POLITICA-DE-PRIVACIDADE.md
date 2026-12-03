@@ -1,6 +1,6 @@
 # Política de Privacidade — Audita Acessibilidade
 
-Versão 1.6, atualizada em 19 de setembro de 2026.
+Versão 1.7, atualizada em 3 de dezembro de 2026.
 
 ## 1. Finalidade
 
@@ -26,7 +26,7 @@ Durante o acompanhamento de foco ativado explicitamente pelo usuário, a extens�
 
 As categorias de dados tratadas são **Histórico da Web** (a URL escolhida e os horários da auditoria), **Conteúdo do site** (texto, estrutura, imagens, mídia e demais recursos da página auditada), **Informações de identificação pessoal** (nome do avaliador, quando informado) e **Atividade do usuário** (a observação transitória de foco e eventos de navegação durante o acompanhamento explícito). O tratamento local também é divulgado quando os dados não são transmitidos a terceiros.
 
-As capturas podem conter dados pessoais ou sigilosos que estejam visíveis na página. Nos modos com imagens, antes de cada captura a extensão verifica sinais conhecidos de conteúdo potencialmente sensível. **Sem sinal identificado não há pausa**: a captura prossegue, porque não há o que autorizar. Na primeira verificação, a identificação desses sinais pausa a auditoria e exige confirmação explícita. Nas verificações posteriores, uma categoria nova bloqueia aquela captura. Páginas dinâmicas podem mudar no intervalo técnico inevitável entre a última verificação e a captura; esse controle reduz, mas não elimina o risco. O usuário ainda deve ocultar ou remover informações sensíveis antes de confirmar.
+As capturas podem conter dados pessoais ou sigilosos que estejam visíveis na página. Nos modos com imagens, a extensão **não pausa a auditoria nem pede confirmação** por causa de conteúdo potencialmente sensível: a captura prossegue, inclusive em páginas com campo de senha ou área privada. Os trechos técnicos omitem os valores atuais de campos editáveis, mas as imagens mostram o que estiver visível na tela. Por isso, antes de auditar, o usuário deve ocultar ou remover as informações sensíveis visíveis ou escolher o modo **Sem imagens**, que não captura pixels.
 
 ## 3. Processamento local e transmissão
 
@@ -36,7 +36,7 @@ Ao abrir a URL indicada, o navegador se comunica normalmente com o site auditado
 
 ## 4. Armazenamento e retenção
 
-O andamento, o modelo da auditoria, as evidências — inclusive pixels de capturas — e as decisões de revisão ficam no armazenamento local do perfil do navegador. A URL armazenada é sanitizada, mas ainda pode identificar a página ou conter dados pessoais que não tenham sido reconhecidos automaticamente. Os relatórios HTML, JSON-LD/EARL, CSV e PDF são salvos na pasta de downloads escolhida pelo navegador.
+O andamento, o modelo da auditoria, as evidências — inclusive pixels de capturas — e as decisões de revisão ficam no armazenamento local do perfil do navegador. A URL armazenada é sanitizada, mas ainda pode identificar a página ou conter dados pessoais que não tenham sido reconhecidos automaticamente. Os relatórios HTML, JSON-LD/EARL, CSV e PDF e o texto das constatações (TXT) são salvos na pasta de downloads escolhida pelo navegador.
 
 O relatório complementar de Tab é transitório e não é inserido no histórico local de auditorias. Seu modelo fica na memória da aba de relatório; fechar ou recarregar essa aba exige uma nova conferência. As referências de elementos e os destaques da página são temporários e têm prazo de dez minutos, com limpeza quando o navegador puder executar a extensão. O navegador também guarda temporariamente a autorização de abertura da sessão, sem o conteúdo do relatório. Exporte o que deseja conservar antes de fechar a aba; os arquivos exportados permanecem no dispositivo até serem excluídos pelo usuário.
 
@@ -78,9 +78,9 @@ As permissões são usadas exclusivamente para a finalidade única descrita nest
 
 ## 7. Segurança e integridade
 
-A extensão aplica sanitização a URLs e trechos de código, omite valores atuais de campos editáveis e usa hashes SHA-256 para permitir a verificação de integridade dos artefatos. Capturas originais são preservadas separadamente das molduras de destaque apresentadas no relatório.
+A extensão aplica sanitização a URLs e trechos de código, omite valores atuais de campos editáveis e guarda, no registro técnico em JSON, resumos SHA-256 usados internamente para conferir a integridade dos dados armazenados. Capturas originais são preservadas separadamente das molduras de destaque apresentadas no relatório.
 
-Nenhum mecanismo elimina o risco de uma informação sensível já visível aparecer em uma captura. A preparação da página antes da auditoria continua necessária.
+Nenhum mecanismo elimina o risco de uma informação sensível já visível aparecer em uma captura. A preparação da página antes da auditoria, ou o uso do modo Sem imagens, continua necessária.
 
 ## 8. Controle do usuário
 
