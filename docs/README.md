@@ -36,7 +36,7 @@ precisa fazer.
 | [Lançamento de versão](LANCAMENTO.md) | Arquivos que fixam a versão, pacote, notas, capturas, loja e tag |
 | [CI e automação](CI.md) | Workflows do GitHub Actions, tag de versão e publicação na loja |
 | [Publicação na Chrome Web Store](../store-assets/PUBLICACAO-LOJA.md) | Roteiro do console da loja e da API de publicação |
-| [Conteúdo da loja](../store-assets/STORE-LISTING.md) | Textos, justificativas de permissão e declaração de dados da loja |
+| [Conteúdo da loja](../store-assets/STORE-LISTING.md) | Textos, justificativas de permissão e uso de dados informados à loja |
 | [Transferência do projeto](TRANSFERENCIA.md) | Ativos, contas e passos para um novo titular assumir o projeto |
 
 ## Registros
