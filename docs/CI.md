@@ -8,7 +8,7 @@ Há três workflows (arquivos em `.github/workflows/`) e uma configuração do D
 
 | Arquivo | Quando roda | O que faz | Permissões |
 | --- | --- | --- | --- |
-| `ci.yml` | push no `main`, pull request para o `main`, à mão (Run workflow) e chamado pelo `release.yml` | verificação e testes lógicos; testes em Chrome real (E2E); pacote reprodutível | só leitura |
+| `ci.yml` | push no `main`, pull request para o `main`, à mão (Run workflow) e chamado pelo `release.yml` | verificação e testes lógicos; pacote reprodutível; testes em Chrome real (E2E) só quando pedidos à mão | só leitura |
 | `release.yml` | push de tag `v<versão>` (por exemplo `v1.2.1`) ou à mão, numa tag | confere a tag; roda verificação, testes lógicos e pacote; cria o release no GitHub com o `.zip` | escrita só no último job |
 | `publicar-loja.yml` | só à mão | consulta, envia ou publica o pacote na Chrome Web Store | leitura, mais os segredos do ambiente `chrome-web-store` |
 | `dependabot.yml` | uma vez por mês | abre pull requests atualizando as ações usadas nos workflows | — |
@@ -16,6 +16,13 @@ Há três workflows (arquivos em `.github/workflows/`) e uma configuração do D
 ## `ci.yml`: a CI de todo dia
 
 São três jobs independentes, que rodam ao mesmo tempo. Um push novo no mesmo ramo cancela a execução anterior.
+Os E2E só rodam quando alguém pede à mão (**Actions → ci → Run workflow**, marcando **Rodar também os E2E**);
+em push e pull request rodam só a verificação, os testes lógicos e o pacote.
+
+Na prática atual do projeto, os envios ao `main` levam `[skip ci]` na mensagem do commit, por decisão do
+mantenedor, e a CI não roda a cada envio: a suíte completa (`npm test`, com os E2E) roda na máquina de quem
+prepara a versão, no macOS, antes de cada lançamento. Quem assumir o projeto decide se volta a deixar a CI
+rodar a cada push, bastando enviar commits sem `[skip ci]`.
 
 ### Verificação e testes lógicos (cerca de 2,5 min)
 
@@ -31,7 +38,7 @@ O resultado de cada teste (com arquivo e tempo) também fica como artefato da ex
 Este job baixa o histórico inteiro do Git porque `test/personas/preview-runtime-parity.test.js` compara o
 código com um commit antigo.
 
-### E2E em Chrome real (4 lotes ao mesmo tempo, de 3 a 11 min cada)
+### E2E em Chrome real (só à mão; 4 lotes ao mesmo tempo, de 3 a 11 min cada)
 
 Os testes de ponta a ponta abrem o **Chrome for Testing 152.0.7977.64** de verdade, com a extensão carregada, e
 usam a extensão como uma pessoa usaria (painel lateral, auditoria, marcações, exportações). Cada lote roda em
@@ -137,7 +144,9 @@ ainda falharam no Linux; todos passam no macOS. A maioria envolve a captura de t
 (`Page.captureScreenshot`) numa aba que não está à frente: o relatório sai sem a imagem da página
 (`FULL_PAGE_CAPTURE_FAILED`) e, por consequência, sem os recortes dos elementos. A causa ainda não foi
 confirmada; ela pode ser do ambiente (tela virtual sem placa de vídeo) ou um defeito real da extensão no Linux.
-Enquanto isso não for resolvido, os lotes de E2E terminam em vermelho no GitHub.
+Por isso os E2E não rodam a cada push nem nos pull requests, só quando pedidos à mão, e enquanto isso não for
+resolvido os lotes de E2E terminam em vermelho no GitHub. A referência de qualidade dos E2E continua sendo a
+suíte completa no macOS (`npm test`).
 
 | Arquivo | Teste | Sintoma |
 | --- | --- | --- |
@@ -168,8 +177,8 @@ O workflow então:
 
 1. confere que a tag é `v` + a versão do `manifest.json`, que o `package.json` tem a mesma versão e que o pacote
    e as notas da versão estão no commit;
-2. roda o `ci.yml` sem os E2E (entrada `pular_e2e`): verificação, testes lógicos e pacote. Os E2E já rodam na
-   CI de cada push e pull request no `main`;
+2. roda o `ci.yml` sem os E2E (entrada `pular_e2e`): verificação, testes lógicos e pacote. Os E2E completos
+   rodam no macOS antes da versão (`npm test`) e, no Linux, só quando pedidos à mão;
 3. cria o release com o título "Audita Acessibilidade <versão>", o texto de `docs/releases/<versão>.md` e o
    `.zip` de `release/` anexado (conferido contra o pacote que a CI acabou de gerar).
 
