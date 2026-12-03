@@ -17,8 +17,10 @@ de informações privadas de outras pessoas sem permissão.
 
 ## Aplicação
 
-Comportamentos inaceitáveis podem ser relatados em particular ao mantenedor pelo
-[relato privado do GitHub](https://github.com/andrebadini/acessibilidade-digital/security/advisories/new) ou pelo
-contato do perfil [@andrebadini](https://github.com/andrebadini). Todos os relatos serão analisados com sigilo, e o
-mantenedor pode remover, editar ou rejeitar comentários, commits, código, issues e outras contribuições que não
-estejam de acordo com este código, além de restringir temporária ou permanentemente a participação de quem o violar.
+Comportamentos inaceitáveis podem ser relatados em particular a quem mantém o projeto, pelo
+[relato privado do GitHub](https://github.com/andrebadini/acessibilidade-digital/security/advisories/new) (aba
+**Security** do repositório). Se não for possível, abra uma issue pedindo um canal privado, sem descrever o caso.
+
+Todos os relatos são analisados com sigilo. Quem mantém o projeto pode remover, editar ou rejeitar comentários,
+commits, código, issues e outras contribuições que não estejam de acordo com este código, além de restringir
+temporária ou permanentemente a participação de quem o violar.

@@ -31,7 +31,11 @@ test('plain-language usage docs report the current verification boundary accurat
   assert.match(guide, /registro desse gate|registrado junto ao pacote/iu);
   assert.match(combined, /Outra URL[^.]*três modos/iu);
   assert.match(combined, /lote explícito de 2 a 20 URLs nos três modos/iu);
-  assert.match(combined, /consentimento para capturas é individual por página/iu);
+  // A pausa e a confirmação de captura por conteúdo sensível saíram na 1.1.54, também nos lotes: o guia não pode
+  // prometer um consentimento por página nem uma pausa que o produto não faz mais.
+  assert.match(combined, /Em lotes[^.]*sem pausa por conteúdo sensível/iu);
+  assert.match(guide, /não pausa nem pede confirmação por conteúdo sensível/iu);
+  assert.doesNotMatch(combined, /consentimento para capturas é individual por página|primeira detecção pausa a auditoria|captura só prossegue após confirmação/iu);
   assert.doesNotMatch(combined, /mapa numerado[^.]*permanece em desenvolvimento|mapa numerado[^.]*não faz parte/iu);
   // The current-page audit reads the open page itself; it has not used a temporary copy since
   // 1c9b296 ("keep current-page audits bound to the observed document"). This assertion used to
