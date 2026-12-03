@@ -1,17 +1,23 @@
 #!/usr/bin/env node
 // Envio do pacote à Chrome Web Store pela API de publicação (V2), sem passar pelo console.
 //
-//   node scripts/publish-webstore.mjs setup     grava o ID e o segredo do cliente OAuth no Chaveiro
-//   node scripts/publish-webstore.mjs login     autoriza a conta da loja e grava o token de renovação
+//   node scripts/publish-webstore.mjs setup     (só macOS) grava o ID e o segredo do cliente OAuth no Chaveiro
+//   node scripts/publish-webstore.mjs login     (só macOS) autoriza a conta da loja e grava o token de renovação
 //   node scripts/publish-webstore.mjs status    mostra a versão publicada e a que está em revisão
 //   node scripts/publish-webstore.mjs upload    envia release/audita-acessibilidade-<versão>.zip
 //   node scripts/publish-webstore.mjs publish   envia o rascunho atual para revisão
 //   node scripts/publish-webstore.mjs release   upload + publish
 //
-// Nenhum segredo fica no repositório: o ID do cliente, o segredo e o token de renovação moram no
-// Chaveiro do macOS (serviço `audita-cws`). A API só troca o pacote e pede a publicação;
-// descrição, capturas e respostas de privacidade continuam no console da loja.
-// Roteiro completo em store-assets/PUBLICACAO-LOJA.md.
+// Nenhum segredo fica no repositório. As credenciais vêm de um destes dois lugares:
+//
+//   1. Variáveis de ambiente (obrigatório fora do macOS, e é o que a CI usa — .github/workflows/publicar-loja.yml):
+//        CWS_CLIENT_ID, CWS_CLIENT_SECRET, CWS_REFRESH_TOKEN   (as três juntas)
+//        CWS_PUBLISHER_ID, CWS_ITEM_ID                         (opcionais; sem elas, valem os IDs abaixo)
+//   2. Chaveiro do macOS (serviço `audita-cws`), gravado por `setup` e `login`, usado quando nenhuma das
+//      três variáveis está definida.
+//
+// A API só troca o pacote e pede a publicação; descrição, capturas e respostas de privacidade continuam
+// no console da loja. Roteiro completo em store-assets/PUBLICACAO-LOJA.md; uso pela CI em docs/CI.md.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -22,8 +28,14 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const PUBLISHER_ID = process.env.AUDITA_CWS_PUBLISHER ?? '74c27c74-b8f5-4f39-8409-521410a51a50';
-const ITEM_ID = process.env.AUDITA_CWS_ITEM ?? 'pehaoepmcnngopfknnmlbfdhcimfdccb';
+// Variável vazia conta como ausente: no GitHub Actions, um segredo ou variável não cadastrado chega vazio.
+const fromEnv = name => (process.env[name] ?? '').trim() || null;
+// AUDITA_CWS_PUBLISHER e AUDITA_CWS_ITEM são os nomes antigos, aceitos para não quebrar quem já os usa.
+const PUBLISHER_ID = fromEnv('CWS_PUBLISHER_ID') ?? fromEnv('AUDITA_CWS_PUBLISHER') ?? '74c27c74-b8f5-4f39-8409-521410a51a50';
+const ITEM_ID = fromEnv('CWS_ITEM_ID') ?? fromEnv('AUDITA_CWS_ITEM') ?? 'pehaoepmcnngopfknnmlbfdhcimfdccb';
+const ENV_CREDENTIALS = Object.freeze({
+  client_id: 'CWS_CLIENT_ID', client_secret: 'CWS_CLIENT_SECRET', refresh_token: 'CWS_REFRESH_TOKEN',
+});
 const KEYCHAIN_SERVICE = 'audita-cws';
 const SCOPE = 'https://www.googleapis.com/auth/chromewebstore';
 const API = 'https://chromewebstore.googleapis.com';
@@ -46,10 +58,37 @@ function keychainWrite(account, value) {
     { stdio: 'ignore' });
 }
 
-function requireSecret(account, hint) {
+// De onde vêm as credenciais nesta execução: 'env' quando as três variáveis estão definidas, 'keychain'
+// quando nenhuma está (só no macOS). Uma configuração pela metade é erro, para nunca misturar a conta
+// do Chaveiro com a de outra origem sem perceber.
+function credentialSource() {
+  const names = Object.values(ENV_CREDENTIALS);
+  const present = names.filter(name => fromEnv(name));
+  if (present.length === names.length) return 'env';
+  if (present.length > 0) {
+    fail(`faltam ${names.filter(name => !fromEnv(name)).join(', ')}. Defina as três variáveis ou nenhuma.`);
+  }
+  if (process.platform !== 'darwin') {
+    fail(`fora do macOS as credenciais vêm das variáveis de ambiente ${names.join(', ')}.`);
+  }
+  return 'keychain';
+}
+
+function requireKeychainSecret(account, hint) {
   const value = keychainRead(account);
   if (!value) fail(`falta “${account}” no Chaveiro. ${hint}`);
   return value;
+}
+
+function requireSecret(account, hint) {
+  if (credentialSource() === 'env') return fromEnv(ENV_CREDENTIALS[account]);
+  return requireKeychainSecret(account, hint);
+}
+
+function requireMacKeychain(command) {
+  if (process.platform !== 'darwin') {
+    fail(`“${command}” grava no Chaveiro do macOS e só roda no Mac. Em outro sistema, use as variáveis de ambiente ${Object.values(ENV_CREDENTIALS).join(', ')}.`);
+  }
 }
 
 async function setup() {
@@ -84,8 +123,9 @@ async function tokenRequest(fields) {
 }
 
 async function login() {
-  const clientId = requireSecret('client_id', 'Rode “setup” primeiro.');
-  const clientSecret = requireSecret('client_secret', 'Rode “setup” primeiro.');
+  // O login grava o token no Chaveiro, então lê o cliente OAuth também do Chaveiro.
+  const clientId = requireKeychainSecret('client_id', 'Rode “setup” primeiro.');
+  const clientSecret = requireKeychainSecret('client_secret', 'Rode “setup” primeiro.');
   const state = randomBytes(16).toString('hex');
   const server = createServer();
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -193,10 +233,12 @@ async function publish(token) {
 }
 
 const [command, argument] = process.argv.slice(2);
-if (process.platform !== 'darwin') fail('este script guarda as credenciais no Chaveiro do macOS.');
+// Os IDs entram no endereço da API: confere o formato antes de usar um valor vindo do ambiente.
+if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(PUBLISHER_ID)) fail('CWS_PUBLISHER_ID inválido.');
+if (!/^[a-p]{32}$/u.test(ITEM_ID)) fail('CWS_ITEM_ID inválido.');
 switch (command) {
-  case 'setup': await setup(); break;
-  case 'login': await login(); break;
+  case 'setup': requireMacKeychain(command); await setup(); break;
+  case 'login': requireMacKeychain(command); await login(); break;
   case 'status': await status(await accessToken()); break;
   case 'upload': { const token = await accessToken(); await upload(token, argument); await status(token); break; }
   case 'publish': { const token = await accessToken(); await publish(token); await status(token); break; }

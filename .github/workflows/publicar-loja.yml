@@ -1,0 +1,102 @@
+# Envia o pacote à Chrome Web Store pela API de publicação, sem abrir o console da loja.
+#
+# Só roda à mão: Actions → publicar-loja → Run workflow. Nunca roda sozinho em push, tag ou pull request.
+# Entradas:
+#   comando       status  = só mostra a versão publicada e a que está em revisão (não muda nada);
+#                 upload  = envia release/audita-acessibilidade-<versão>.zip como rascunho;
+#                 release = upload e, em seguida, pede a publicação (vai para a revisão do Google).
+#   confirmacao   para upload e release, digite a versão do manifest.json (por exemplo 1.2.1).
+#                 Serve para ninguém publicar por engano, nem a versão errada.
+#
+# Escolha em "Use workflow from" o main ou a tag da versão (v<versão>); outros ramos são recusados.
+#
+# As credenciais ficam no ambiente "chrome-web-store" do GitHub (Settings → Environments), nunca no
+# código. Quem administra o repositório cadastra lá os segredos CWS_CLIENT_ID, CWS_CLIENT_SECRET e
+# CWS_REFRESH_TOKEN (e, se quiser trocar o item ou a conta, as variáveis CWS_PUBLISHER_ID e CWS_ITEM_ID)
+# e liga "Required reviewers" para que cada execução espere a aprovação de uma pessoa.
+# Passo a passo em docs/CI.md e store-assets/PUBLICACAO-LOJA.md.
+name: publicar-loja
+
+on:
+  workflow_dispatch:
+    inputs:
+      comando:
+        description: 'O que fazer na Chrome Web Store'
+        type: choice
+        options: [status, upload, release]
+        default: status
+        required: true
+      confirmacao:
+        description: 'Para upload ou release: digite a versão do manifest.json (ex.: 1.2.1). Para status, deixe em branco.'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# Nunca dois envios ao mesmo tempo; um segundo pedido espera o primeiro terminar.
+concurrency:
+  group: publicar-loja
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    name: Chrome Web Store (${{ inputs.comando }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: chrome-web-store
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Instalar o Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Conferir ramo, comando e confirmação
+        id: conferir
+        env:
+          REF: ${{ github.ref }}
+          COMANDO: ${{ inputs.comando }}
+          CONFIRMACAO: ${{ inputs.confirmacao }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != refs/heads/main ] && [[ "$REF" != refs/tags/v* ]]; then
+            echo "::error::Publique a partir do main ou de uma tag v<versão> (pedido feito em $REF)."
+            exit 1
+          fi
+          versao=$(node -p "JSON.parse(require('fs').readFileSync('manifest.json','utf8')).version")
+          if [ "$COMANDO" != status ] && [ "$CONFIRMACAO" != "$versao" ]; then
+            echo "::error::Para \"$COMANDO\", a confirmação precisa ser a versão do manifest.json ($versao)."
+            exit 1
+          fi
+          echo "versao=$versao" >> "$GITHUB_OUTPUT"
+          echo "Comando $COMANDO, versão $versao, a partir de $REF."
+
+      - name: Conferir que o pacote de release/ é o gerado a partir do código
+        if: inputs.comando != 'status'
+        env:
+          PACOTE: release/audita-acessibilidade-${{ steps.conferir.outputs.versao }}.zip
+        run: |
+          set -euo pipefail
+          git ls-files --error-unmatch "$PACOTE" >/dev/null
+          npm run build:release
+          if ! git diff --quiet -- release/; then
+            echo "::error::O pacote gerado agora difere de $PACOTE. Corrija no repositório antes de publicar."
+            exit 1
+          fi
+
+      - name: Falar com a Chrome Web Store
+        env:
+          COMANDO: ${{ inputs.comando }}
+          CWS_CLIENT_ID: ${{ secrets.CWS_CLIENT_ID }}
+          CWS_CLIENT_SECRET: ${{ secrets.CWS_CLIENT_SECRET }}
+          CWS_REFRESH_TOKEN: ${{ secrets.CWS_REFRESH_TOKEN }}
+          # Opcionais: sem elas, o script usa a conta e o item atuais da Audita Acessibilidade.
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_ITEM_ID: ${{ vars.CWS_ITEM_ID }}
+        run: node scripts/publish-webstore.mjs "$COMANDO"

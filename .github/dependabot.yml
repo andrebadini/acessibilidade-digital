@@ -1,0 +1,14 @@
+# Dependabot: abre pull requests para atualizar as ações usadas nos workflows (.github/workflows).
+#
+# Só as ações do GitHub. O npm fica de fora de propósito: a única dependência é o axe-core, e atualizá-lo
+# exige refazer o vendor/axe (scripts/vendor-axe.mjs), conferir os hashes fixados em
+# scripts/verify-project.mjs e repetir a prova em Chrome real. Isso é trabalho de uma versão, não de um
+# pull request automático. Ver docs/CI.md.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: 'CI'
