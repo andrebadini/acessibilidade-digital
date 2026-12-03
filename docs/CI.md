@@ -9,7 +9,7 @@ Há três workflows (arquivos em `.github/workflows/`) e uma configuração do D
 | Arquivo | Quando roda | O que faz | Permissões |
 | --- | --- | --- | --- |
 | `ci.yml` | push no `main`, pull request para o `main`, à mão (Run workflow) e chamado pelo `release.yml` | verificação e testes lógicos; testes em Chrome real (E2E); pacote reprodutível | só leitura |
-| `release.yml` | push de tag `v<versão>` (por exemplo `v1.2.1`) ou à mão, numa tag | confere a tag; roda a CI completa; cria o release no GitHub com o `.zip` | escrita só no último job |
+| `release.yml` | push de tag `v<versão>` (por exemplo `v1.2.1`) ou à mão, numa tag | confere a tag; roda verificação, testes lógicos e pacote; cria o release no GitHub com o `.zip` | escrita só no último job |
 | `publicar-loja.yml` | só à mão | consulta, envia ou publica o pacote na Chrome Web Store | leitura, mais os segredos do ambiente `chrome-web-store` |
 | `dependabot.yml` | uma vez por mês | abre pull requests atualizando as ações usadas nos workflows | — |
 
@@ -17,7 +17,7 @@ Há três workflows (arquivos em `.github/workflows/`) e uma configuração do D
 
 São três jobs independentes, que rodam ao mesmo tempo. Um push novo no mesmo ramo cancela a execução anterior.
 
-### Verificação e testes lógicos (cerca de 2 min)
+### Verificação e testes lógicos (cerca de 2,5 min)
 
 1. `npm ci`: instala o axe-core, a única dependência de desenvolvimento (serve para conferir o `vendor/axe`).
 2. `AUDITA_VERIFY_SKIP_TESTS=1 npm run verify` (`scripts/verify-project.mjs`): manifest MV3 e CSP, axe
@@ -25,10 +25,13 @@ São três jobs independentes, que rodam ao mesmo tempo. Um push novo no mesmo r
    identidade neutra, assinaturas dos relatórios HTML/JSON/PDF e varredura de segredos e de código ofuscado.
 3. `npm test -- --somente-logicos`: **todos** os testes que não abrem o Chrome, em paralelo.
 
+O resultado de cada teste (com arquivo e tempo) também fica como artefato da execução, em JUnit XML
+(`resultados-testes-logicos`), por 14 dias. Os lotes de E2E fazem o mesmo (`resultados-testes-e2e-lote-N`).
+
 Este job baixa o histórico inteiro do Git porque `test/personas/preview-runtime-parity.test.js` compara o
 código com um commit antigo.
 
-### E2E em Chrome real (4 lotes ao mesmo tempo, cerca de N min cada)
+### E2E em Chrome real (4 lotes ao mesmo tempo, de 3 a 11 min cada)
 
 Os testes de ponta a ponta abrem o **Chrome for Testing 152.0.7977.64** de verdade, com a extensão carregada, e
 usam a extensão como uma pessoa usaria (painel lateral, auditoria, marcações, exportações). Cada lote roda em
@@ -47,7 +50,7 @@ O job:
    modo sem janela. A tela é grande para que o ponteiro do mouse, que nasce no centro dela, fique fora da
    janela dos testes.
 
-### Pacote da extensão (cerca de 30 s)
+### Pacote da extensão (cerca de 15 s)
 
 Roda `npm run build:release` e confere que o `.zip` gerado a partir do código é **idêntico, byte a byte**, ao
 `release/audita-acessibilidade-<versão>.zip` versionado. Depois guarda o pacote como artefato da execução
@@ -92,6 +95,7 @@ Comandos, na raiz do repositório:
 npm ci
 AUDITA_VERIFY_SKIP_TESTS=1 npm run verify      # job "Verificação" (sem a suíte)
 npm test -- --somente-logicos                  # job "Verificação": testes lógicos (cerca de 1,5 min)
+npm test -- --somente-logicos --relatorio-junit=reports/testes/logicos.xml   # idem, com cópia em JUnit XML
 
 export AUDITA_E2E_CHROME="<caminho do executável acima>"
 npm test -- --somente-e2e                      # todos os E2E, em série (cerca de 20 min num Mac)
@@ -126,6 +130,30 @@ No Linux, rode os E2E dentro de uma tela virtual, como a CI: `xvfb-run -a -s '-s
 
 Nenhum teste é pulado no Linux.
 
+### Pendência conhecida: E2E que ainda falham no Linux
+
+Na última execução completa no GitHub (dezembro de 2026, versão 1.2.1), com os ajustes acima, 12 testes E2E
+ainda falharam no Linux; todos passam no macOS. A maioria envolve a captura de tela da página
+(`Page.captureScreenshot`) numa aba que não está à frente: o relatório sai sem a imagem da página
+(`FULL_PAGE_CAPTURE_FAILED`) e, por consequência, sem os recortes dos elementos. A causa ainda não foi
+confirmada; ela pode ser do ambiente (tela virtual sem placa de vídeo) ou um defeito real da extensão no Linux.
+Enquanto isso não for resolvido, os lotes de E2E terminam em vermelho no GitHub.
+
+| Arquivo | Teste | Sintoma |
+| --- | --- | --- |
+| `keyboard-map-mv3.test.mjs` | prova o mapa do teclado...; uma página que cresce sem parar...; uma página que cresce por causa da própria captura... | relatório sem a imagem da página |
+| `tab-reading-guided-mv3.test.mjs` | a leitura por Tab na verificação guiada... | sem os recortes dos elementos |
+| `retention-indexeddb-mv3.test.mjs` | enforces retention and confirmed deletion... | páginas sem as capturas autorizadas |
+| `url-pixel-consent-mv3.test.mjs` | full-evidence completes without privacy pause... | `FULL_PAGE_CAPTURE_FAILED` |
+| `sidepanel-flow-mv3.test.mjs` | element-only completes without confirmation...; full-evidence rehydrates after worker restart...; original-page ABNT markers visual review... | geometria da captura não muda; tempo esgotado ao iniciar a evidência completa; contorno desenhado fora da área visível |
+| `batch-pixel-consent-mv3.test.mjs` | full-evidence batch completes sensitive pages... | aba de segundo plano não registrada como pausada |
+| `page-markers-signals-mv3.test.mjs` | the panel draws numbered signals over the audited page | ocorrência selecionada não destacada na página |
+
+Primeiro passo sugerido para investigar: numa máquina Linux com `xvfb-run` (ou num job da CI), abrir a extensão
+pelo harness (`launchUnpackedExtension` em `test/e2e/support/real-chrome.mjs`), criar uma aba inativa e chamar
+`Page.captureScreenshot` nela pelo `chrome.debugger`, como faz `src/browser/capture-evidence.js`. No macOS isso
+funciona; se no Linux não funcionar, a causa está isolada.
+
 ## `release.yml`: criar uma versão no GitHub
 
 Depois de preparar a versão (números de versão, pacote em `release/`, notas em `docs/releases/<versão>.md`) e
@@ -140,15 +168,16 @@ O workflow então:
 
 1. confere que a tag é `v` + a versão do `manifest.json`, que o `package.json` tem a mesma versão e que o pacote
    e as notas da versão estão no commit;
-2. roda a CI completa (`ci.yml`): verificação, testes lógicos, E2E e pacote;
+2. roda o `ci.yml` sem os E2E (entrada `pular_e2e`): verificação, testes lógicos e pacote. Os E2E já rodam na
+   CI de cada push e pull request no `main`;
 3. cria o release com o título "Audita Acessibilidade <versão>", o texto de `docs/releases/<versão>.md` e o
    `.zip` de `release/` anexado (conferido contra o pacote que a CI acabou de gerar).
 
 Cuidados:
 
-- O GitHub não roda workflows para um commit cuja mensagem tenha `[skip ci]`, **nem para a tag desse commit**.
-  Se a tag apontar para um commit assim, rode à mão: **Actions → release → Run workflow**, escolhendo a tag em
-  "Use workflow from".
+- `[skip ci]` na mensagem de um commit impede os workflows de push desse commit e pode impedir também o da tag
+  que aponta para ele. Se o release.yml não aparecer na aba Actions depois do push da tag, rode-o à mão:
+  **Actions → release → Run workflow**, escolhendo a tag em "Use workflow from".
 - Se já existir um release para a tag, o workflow para sem mexer nele. Para refazê-lo, apague o release (não a
   tag) no GitHub e rode de novo.
 - O release.yml não publica na Chrome Web Store.
@@ -248,8 +277,9 @@ Abra a execução na aba **Actions**, clique no job vermelho e no passo vermelho
 
 Enquanto o repositório é **público**, as máquinas do GitHub (`ubuntu-latest`) são gratuitas e sem limite de
 minutos. Se o repositório passar a **privado**, cada minuto de cada job passa a contar na cota da conta ou da
-organização, e o que passar da cota é cobrado. Uma execução completa do `ci.yml` soma cerca de **N minutos de
-máquina** (a soma dos jobs, não o tempo de relógio), a cada push e a cada pull request.
+organização, e o que passar da cota é cobrado. Uma execução completa do `ci.yml` soma cerca de **30 minutos de
+máquina** (a soma dos seis jobs, não o tempo de relógio, que fica em torno de 11 minutos), a cada push e a cada
+pull request; os E2E respondem por mais de 80% disso.
 
 Alternativas nesse caso: reduzir quando a CI roda (por exemplo, E2E só em pull request), usar a cota do plano da
 organização ou usar um runner próprio (self-hosted). Runner próprio só é aceitável em repositório **privado**:
