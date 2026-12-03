@@ -112,7 +112,11 @@ export function buildChromeLaunchArgv(raw = {}) {
     '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--no-proxy-server', '--remote-debugging-pipe',
     '--enable-unsafe-extension-debugging',
     ...(raw.platform === 'darwin' ? ['--use-mock-keychain'] : []),
-    '--window-position=-10000,-10000', `--window-size=${raw.viewport.width},${raw.viewport.height}`,
+    // No macOS a janela fica fora da tela para não atrapalhar quem usa o computador. No Linux (X11) uma
+    // janela inteira fora da tela não recebe quadros: animações param e as capturas de tela falham. Lá os
+    // testes rodam numa tela virtual (xvfb-run, ver docs/CI.md), então a janela fica no canto da tela.
+    raw.platform === 'linux' ? '--window-position=0,0' : '--window-position=-10000,-10000',
+    `--window-size=${raw.viewport.width},${raw.viewport.height}`,
     `--user-data-dir=${raw.userDataDir}`,
     ...(raw.deviceScaleFactor === undefined ? [] : [`--force-device-scale-factor=${raw.deviceScaleFactor}`]),
     `--disable-extensions-except=${raw.extensionPath}`,
@@ -1001,8 +1005,23 @@ export async function openSidePanelFromAction(launch, options = {}) {
     chrome.contextMenus.update('audita.accessibility.audit-page', { visible: true }, () =>
       resolve(!chrome.runtime.lastError)))`, Boolean, { timeoutMs: 10_000, intervalMs: 50 });
   await activateRealTab(launch, launch.startPage, { operationId: safeOperationId() });
-  DECLARED_SHORTCUTS.set(launch.startPage.page, new Set([shortcut]));
-  await pressShortcut(launch.startPage.page, shortcut);
+  // O Chrome só atribui o atalho sugerido pelo manifest quando a combinação não é um atalho do próprio
+  // navegador. No Windows e no Linux, Alt+Shift+A é o atalho do Chrome para focar diálogos inativos, então
+  // ali o comando fica instalado sem tecla e a pessoa precisa escolher uma em chrome://extensions/shortcuts.
+  // Nesse caso o painel é aberto pela própria ação da extensão (Extensions.triggerAction, o mesmo caminho do
+  // clique no ícone da barra), que dispara o mesmo _execute_action. No macOS o atalho TEM de estar atribuído
+  // e é ele que se pressiona: lá a prova do atalho continua valendo e não há caminho alternativo.
+  const assigned = await evaluate(await openTabHarness(launch), `chrome.commands.getAll().then(list =>
+    list.filter(item => item.name === '_execute_action').map(item => item.shortcut ?? ''))`, { awaitPromise: true });
+  if (!Array.isArray(assigned) || assigned.length !== 1 || typeof assigned[0] !== 'string') throw fixed('SHORTCUT_DENIED');
+  if (assigned[0]) {
+    DECLARED_SHORTCUTS.set(launch.startPage.page, new Set([shortcut]));
+    await pressShortcut(launch.startPage.page, shortcut);
+  } else if (runtimePlatform === 'darwin') {
+    throw fixed('SHORTCUT_NOT_ASSIGNED');
+  } else {
+    await triggerActionOnActiveTab(launch);
+  }
   const contexts = await waitForExactContext(launch, 'SIDE_PANEL', '/src/panel/index.html');
   const popups = await runtimeContexts(launch, { contextTypes: ['POPUP'] });
   if (popups.length !== 0) throw fixed('CONTEXT_PROOF_DENIED');
@@ -1012,6 +1031,18 @@ export async function openSidePanelFromAction(launch, options = {}) {
   await waitForCdpPageLoad(page, contexts[0].documentUrl);
   return Object.freeze({ targetId: info.targetId, targetType: 'page', page,
     command: page.command.bind(page), waitForEvent: page.waitForEvent?.bind(page) });
+}
+
+// Executa a ação da extensão (o clique no ícone da barra) na aba ativa, que precisa ser a aba inicial.
+// O CDP só aceita o alvo "tab" (não o "page"), então a aba é achada por estar ativa e mostrar o mesmo
+// endereço da página inicial; qualquer coisa diferente de exatamente uma aba é recusada.
+async function triggerActionOnActiveTab(launch) {
+  const page = (await launch.browser.command('Target.getTargets'))?.targetInfos
+    ?.find(info => info.targetId === launch.startPage.targetId);
+  const tabs = ((await launch.browser.command('Target.getTargets', { filter: [{ type: 'tab' }] }))?.targetInfos ?? [])
+    .filter(info => info.type === 'tab' && info.embedderData?.tabActive === true && info.url === page?.url);
+  if (!page?.url || tabs.length !== 1) throw fixed('CONTEXT_PROOF_DENIED');
+  await launch.browser.command('Extensions.triggerAction', { id: launch.extensionId, targetId: tabs[0].targetId });
 }
 
 async function waitForExactContext(launch, contextType, path, auditId = null) {

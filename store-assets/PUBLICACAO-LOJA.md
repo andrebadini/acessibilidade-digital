@@ -81,3 +81,65 @@ fala literal de tecnologia assistiva ou como certificação de conformidade.
 4. Diferencie “enviado para revisão” de “publicado”. O resultado depende da análise da loja; confirme a
    disponibilidade da página pública antes de anunciar a publicação.
 5. Nos próximos envios, use uma versão de manifesto maior que a versão já enviada/aceita pelo console.
+
+## Envio pela API de publicação
+
+O console da loja não aceita automação (o Chrome bloqueia scripts nas páginas da galeria). Para trocar o
+pacote e pedir a publicação sem abrir o console, use `scripts/publish-webstore.mjs`, que fala com a API de
+publicação da Chrome Web Store (V2). A API **não** altera descrição, capturas nem respostas de privacidade:
+esses campos continuam no console.
+
+O script aceita os comandos `status` (versão publicada e versão em revisão), `upload` (envia
+`release/audita-acessibilidade-<versão>.zip` como rascunho), `publish` (pede a publicação do rascunho) e
+`release` (`upload` seguido de `publish`). Use `upload` e `publish` separados quando houver campos a ajustar no
+console entre um e outro.
+
+### Credenciais
+
+A API pede três credenciais OAuth da conta dona do item: **ID do cliente**, **segredo do cliente** e **token de
+renovação**. Nenhuma delas entra no repositório. Preparação, uma única vez, no Google Cloud (hoje no projeto
+`audita-publicacao-loja`): ativar a Chrome Web Store API, configurar a tela de consentimento OAuth do tipo
+“Externo” e criar um cliente OAuth do tipo “App para computador”.
+
+Enquanto a tela de consentimento estiver em “Teste”, o Google expira o token de renovação em 7 dias e ele
+precisa ser obtido de novo a cada versão. Para evitar isso, publique o app OAuth (“Em produção”) em
+Google Auth Platform → Público-alvo; para uso próprio não é preciso verificação, só aceitar o aviso de
+“app não verificado” no login.
+
+O script procura as credenciais nesta ordem:
+
+1. **Variáveis de ambiente** `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET` e `CWS_REFRESH_TOKEN`, as três juntas (com só
+   uma ou duas, o script para com erro). São obrigatórias fora do macOS e são o que a CI usa. Opcionalmente,
+   `CWS_PUBLISHER_ID` e `CWS_ITEM_ID` trocam a conta de desenvolvedor e o item; sem elas, valem os da Audita
+   Acessibilidade (`74c27c74-b8f5-4f39-8409-521410a51a50` e `pehaoepmcnngopfknnmlbfdhcimfdccb`).
+2. **Chaveiro do macOS** (serviço `audita-cws`), quando nenhuma das três variáveis está definida:
+   - `node scripts/publish-webstore.mjs setup` pede o ID e o segredo do cliente e grava os dois no Chaveiro;
+   - `node scripts/publish-webstore.mjs login` abre o navegador para autorizar com a conta dona do item e grava o
+     token de renovação no Chaveiro.
+
+   Para levar esse token à CI, copie-o do Chaveiro com
+   `security find-generic-password -s audita-cws -a refresh_token -w` e cole-o direto no segredo do GitHub.
+
+### Uso local
+
+Depois de `npm run build:release` e da suíte verde:
+
+- `node scripts/publish-webstore.mjs status`
+- `node scripts/publish-webstore.mjs release` (ou `upload` e `publish`)
+
+No macOS, sem variáveis definidas, o script usa o Chaveiro; em Linux ou Windows, defina as três variáveis no
+terminal antes do comando.
+
+### Uso pela CI (GitHub Actions)
+
+O workflow `.github/workflows/publicar-loja.yml` roda o mesmo script numa máquina do GitHub. Ele só roda à mão:
+**Actions → publicar-loja → Run workflow**, escolhendo em “Use workflow from” o `main` ou a tag da versão
+(`v<versão>`), o **comando** (`status`, `upload` ou `release`) e, para `upload` e `release`, a **confirmação**:
+a versão do `manifest.json` digitada (por exemplo `1.2.1`). Antes de enviar, o workflow gera o pacote de novo e
+confere que ele é idêntico ao de `release/`.
+
+As credenciais ficam no ambiente `chrome-web-store` do GitHub (Settings → Environments), como segredos
+`CWS_CLIENT_ID`, `CWS_CLIENT_SECRET` e `CWS_REFRESH_TOKEN` e, se precisar, variáveis `CWS_PUBLISHER_ID` e
+`CWS_ITEM_ID`. Quem administra o repositório cria esse ambiente uma vez e liga **Required reviewers**, para que
+cada execução espere a aprovação de uma pessoa antes de ver os segredos, e restringe **Deployment branches and
+tags** ao `main` e às tags `v*`. O passo a passo está em `docs/CI.md`.

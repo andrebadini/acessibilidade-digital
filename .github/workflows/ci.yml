@@ -1,11 +1,13 @@
-# CI da Audita Acessibilidade
+# Integração contínua (CI) da Audita Acessibilidade.
 #
-# Repositório público: roda em runner hospedado do GitHub (gratuito para repositórios públicos).
-# Não usar runner self-hosted aqui — um PR de fork poderia executar código na máquina do mantenedor.
+# Roda sozinha a cada push no main, a cada pull request para o main e quando alguém clica em
+# "Run workflow" na aba Actions. O release.yml também chama este arquivo antes de criar um release.
+# Explicação completa, e como repetir cada etapa na própria máquina: docs/CI.md.
+#
+# O repositório é público: todos os jobs rodam nas máquinas do GitHub (ubuntu-latest), gratuitas para
+# repositórios públicos. Não use runner próprio (self-hosted) aqui: um pull request vindo de fork poderia
+# executar código na máquina de quem hospeda o runner.
 name: ci
-
-permissions:
-  contents: read
 
 on:
   push:
@@ -13,49 +15,244 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      rodar_e2e:
+        description: 'Rodar também os E2E em Chrome real (Linux tem pendência conhecida, ver docs/CI.md)'
+        type: boolean
+        default: false
+  # Usado pelo release.yml, que roda verificação, testes lógicos e pacote, sem os E2E.
+  workflow_call:
+    inputs:
+      pular_e2e:
+        description: 'Não rodar os E2E em Chrome real'
+        type: boolean
+        default: false
 
+permissions:
+  contents: read
+
+# Um push novo no mesmo ramo cancela a execução anterior, que já ficou velha. O nome do workflow entra no
+# grupo para que a CI chamada pelo release.yml não cancele, nem seja cancelada por, uma CI comum.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Versão do Node usada em todos os jobs (a mesma usada no desenvolvimento).
+  NODE_VERSION: '26'
+  # Chrome for Testing fixado para os testes em navegador real. Para trocar a versão, siga docs/CI.md:
+  # não basta mudar estas duas linhas, os testes e os textos da extensão citam a versão testada.
+  CFT_VERSION: '152.0.7977.64'
+  # SHA-256 do chrome-linux64.zip acima, conferido depois de cada download (um arquivo diferente
+  # do esperado interrompe o job). Ao trocar a versão, troque também este valor.
+  CFT_SHA256: '8b592f066af71f054aab2cc80fc26f73c775c6d44ebb99d16ade924b24756c2e'
+
 jobs:
-  test:
-    name: verify-and-test
+  verificacao:
+    name: Verificação e testes lógicos
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Baixar o código (com o histórico inteiro)
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # test/personas/preview-runtime-parity.test.js compara o código atual com um commit antigo
+          # (78ba813); sem o histórico, esse commit não existe na cópia da CI.
+          fetch-depth: 0
+
+      - name: Instalar o Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Instalar dependências de desenvolvimento (axe-core, usado para conferir o vendor/axe)
+        run: npm ci --no-audit --no-fund
+
+      - name: Verificação do projeto (manifest, CSP, axe vendorizado, normas, identidade neutra)
+        run: npm run verify
+        env:
+          # Os testes rodam nos passos seguintes e nos outros jobs; aqui só as conferências estáticas.
+          AUDITA_VERIFY_SKIP_TESTS: '1'
+
+      - name: Testes lógicos (todos os que não abrem o Chrome)
+        run: npm test -- --somente-logicos --relatorio-junit=reports/testes/logicos.xml
+
+      - name: Guardar o resultado dos testes (JUnit XML, com o tempo de cada teste)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: resultados-testes-logicos
+          path: reports/testes/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  e2e:
+    name: E2E em Chrome real (lote ${{ matrix.lote }} de 4)
+    # Os E2E só rodam quando pedidos à mão (Run workflow, marcando "Rodar também os E2E"). Em push e pull
+    # request eles não rodam: no Linux ainda há testes que falham por causa não confirmada (docs/CI.md,
+    # "Pendência conhecida"), e a suíte completa de E2E roda no macOS antes de cada versão (npm test).
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.rodar_e2e && !inputs.pular_e2e }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      # Um lote que falha não interrompe os outros: o resultado mostra todas as falhas de uma vez.
+      fail-fast: false
+      matrix:
+        # Os E2E são divididos em 4 lotes que rodam ao mesmo tempo, cada um em série (um Chrome por vez).
+        # Para mudar a quantidade, troque a lista e o "de 4" do nome e do passo de testes.
+        lote: [1, 2, 3, 4]
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Node
-        uses: actions/setup-node@v4
+      - name: Baixar o código
+        uses: actions/checkout@v7
         with:
-          node-version: '22'
-          check-latest: true
+          persist-credentials: false
 
-      - name: Dependências (axe-core para verify/vendor)
-        run: npm install --no-audit --no-fund
+      - name: Instalar o Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
 
-      - name: Verify (manifest, CSP, axe, identidade neutra)
-        run: AUDITA_VERIFY_SKIP_TESTS=1 npm run verify
+      - name: Instalar dependências de desenvolvimento
+        run: npm ci --no-audit --no-fund
 
-      - name: Testes lógicos (sem E2E de Chrome)
+      # O cache é recuperado e salvo em passos separados para que o Chrome baixado fique guardado mesmo
+      # quando algum teste falha (o actions/cache comum só salva quando o job inteiro passa).
+      - name: Recuperar o Chrome for Testing do cache
+        id: cache-chrome
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/audita-cft/linux64-${{ env.CFT_VERSION }}
+          key: chrome-for-testing-linux64-${{ env.CFT_VERSION }}-${{ env.CFT_SHA256 }}
+
+      - name: Baixar o Chrome for Testing ${{ env.CFT_VERSION }} (só quando não está no cache)
+        if: steps.cache-chrome.outputs.cache-hit != 'true'
         run: |
-          node --test \
-            test/background/*.test.js \
-            test/panel/*.test.js \
-            test/core/*.test.js \
-            test/browser/*.test.js \
-            test/privacy/*.test.js \
-            test/integration/*.test.js \
-            test/storage/*.test.js \
-            test/release-package.test.js \
-            test/release-assets.test.js
+          set -euo pipefail
+          destino="$HOME/.cache/audita-cft/linux64-$CFT_VERSION"
+          mkdir -p "$destino"
+          curl --fail --location --retry 3 --silent --show-error \
+            --output "$RUNNER_TEMP/chrome-linux64.zip" \
+            "https://storage.googleapis.com/chrome-for-testing-public/$CFT_VERSION/linux64/chrome-linux64.zip"
+          obtido=$(sha256sum "$RUNNER_TEMP/chrome-linux64.zip" | cut -d' ' -f1)
+          echo "SHA-256 do download: $obtido"
+          if [ "$obtido" != "$CFT_SHA256" ]; then
+            echo "::error::O chrome-linux64.zip baixado não é o esperado (CFT_SHA256 no ci.yml)."
+            exit 1
+          fi
+          unzip -q "$RUNNER_TEMP/chrome-linux64.zip" -d "$destino"
+          rm "$RUNNER_TEMP/chrome-linux64.zip"
 
-      - name: Conferir pacote de release
+      - name: Guardar o Chrome for Testing no cache
+        if: steps.cache-chrome.outputs.cache-hit != 'true'
+        # Os quatro lotes podem tentar salvar ao mesmo tempo; só um consegue e os outros só avisam.
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/audita-cft/linux64-${{ env.CFT_VERSION }}
+          key: chrome-for-testing-linux64-${{ env.CFT_VERSION }}-${{ env.CFT_SHA256 }}
+
+      - name: Preparar o sistema para o Chrome (bibliotecas, tela virtual e sandbox)
         run: |
-          VERSION=$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")
-          PKG="release/audita-acessibilidade-${VERSION}.zip"
-          test -f "$PKG"
-          shasum -a 256 "$PKG"
-          unzip -p "$PKG" manifest.json | python3 -c "import sys,json; m=json.load(sys.stdin); assert m['version']=='$VERSION', m; print('manifest', m['version'])"
+          set -euo pipefail
+          chrome="$HOME/.cache/audita-cft/linux64-$CFT_VERSION/chrome-linux64/chrome"
+          test -x "$chrome"
+          # Bibliotecas: a imagem do GitHub já traz quase todas; instala só o que faltar.
+          if ldd "$chrome" | grep -q 'not found'; then
+            ldd "$chrome" | grep 'not found'
+            sudo apt-get update -q
+            if [ -f "$(dirname "$chrome")/deb.deps" ]; then
+              sudo apt-get satisfy -y -q --no-install-recommends "$(paste -sd, "$(dirname "$chrome")/deb.deps")"
+            else
+              sudo apt-get install -y -q --no-install-recommends libnss3 libatk-bridge2.0-0t64 libgbm1 \
+                libasound2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libpango-1.0-0 libcups2t64
+            fi
+          fi
+          # Fontes: um teste de leiaute usa Arial, que no Linux é a Liberation Sans (mesmas medidas).
+          if ! fc-list | grep -q 'Liberation Sans'; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends fonts-liberation
+          fi
+          # Tela virtual: os testes abrem o Chrome com janela (a extensão e o painel lateral precisam dela).
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends xvfb xauth
+          fi
+          # Sandbox: o Ubuntu 24.04 bloqueia por padrão o recurso de que a sandbox do Chrome precisa.
+          # Em vez de desligar a sandbox, libera esse recurso só para este executável (perfil do AppArmor),
+          # como o pacote oficial do Chrome faz.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
+            printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+              "profile audita-chrome-for-testing \"$chrome\" flags=(unconfined) {" '  userns,' '}' \
+              | sudo tee /etc/apparmor.d/audita-chrome-for-testing >/dev/null
+            sudo apparmor_parser -r /etc/apparmor.d/audita-chrome-for-testing
+          fi
+          "$chrome" --version
+          echo "AUDITA_E2E_CHROME=$chrome" >> "$GITHUB_ENV"
+
+      - name: E2E em Chrome real, lote ${{ matrix.lote }} de 4
+        run: |
+          node scripts/run-tests.mjs --listar --somente-e2e --lote=${{ matrix.lote }}/4
+          # Tela virtual grande, em cores reais (24 bits). O harness põe a janela do Chrome no canto superior
+          # esquerdo; o ponteiro do mouse da tela virtual nasce no centro (2048,1536), fora de qualquer janela
+          # dos testes (a maior tem 2560x1300), para não deixar elementos da página em estado de hover.
+          xvfb-run --auto-servernum --server-args='-screen 0 4096x3072x24' \
+            npm test -- --somente-e2e --lote=${{ matrix.lote }}/4 \
+            --relatorio-junit=reports/testes/e2e-lote-${{ matrix.lote }}.xml
+
+      - name: Guardar o resultado dos testes (JUnit XML, com o tempo de cada teste)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: resultados-testes-e2e-lote-${{ matrix.lote }}
+          path: reports/testes/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  pacote:
+    name: Pacote da extensão (reprodutível)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Instalar o Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Ler a versão do manifest.json
+        id: versao
+        run: echo "versao=$(node -p "JSON.parse(require('fs').readFileSync('manifest.json','utf8')).version")" >> "$GITHUB_OUTPUT"
+
+      - name: Gerar o pacote e conferir que é idêntico, byte a byte, ao que está em release/
+        env:
+          PACOTE: release/audita-acessibilidade-${{ steps.versao.outputs.versao }}.zip
+        run: |
+          set -euo pipefail
+          if ! git ls-files --error-unmatch "$PACOTE" >/dev/null 2>&1; then
+            echo "::error::$PACOTE não está no repositório. Rode npm run build:release e versione o pacote."
+            exit 1
+          fi
+          esperado=$(sha256sum "$PACOTE" | cut -d' ' -f1)
+          npm run build:release
+          gerado=$(sha256sum "$PACOTE" | cut -d' ' -f1)
+          echo "SHA-256 do pacote versionado: $esperado"
+          echo "SHA-256 do pacote gerado agora: $gerado"
+          if [ "$gerado" != "$esperado" ] || ! git diff --quiet -- release/; then
+            echo "::error::O pacote gerado a partir do código difere de $PACOTE. Rode npm run build:release, confira e versione o pacote novo (e atualize o hash em test/release-package.test.js)."
+            exit 1
+          fi
+
+      - name: Guardar o pacote como artefato desta execução
+        uses: actions/upload-artifact@v7
+        with:
+          name: audita-acessibilidade-${{ steps.versao.outputs.versao }}
+          path: release/audita-acessibilidade-${{ steps.versao.outputs.versao }}.zip
+          if-no-files-found: error
+          retention-days: 30

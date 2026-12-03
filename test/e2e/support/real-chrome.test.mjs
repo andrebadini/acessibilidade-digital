@@ -151,6 +151,9 @@ test('Chrome launch argv is closed, canonical and isolates the macOS Keychain', 
   assert.equal(linux.args.filter(value => value === '--use-mock-keychain').length, 0);
   assert.equal(linux.args.filter(value => value.startsWith('--load-extension=')).length, 1);
   assert.equal(linux.args.filter(value => value.startsWith('--disable-extensions-except=')).length, 1);
+  // Fora da tela no macOS; no canto da tela (virtual) no Linux, onde uma janela fora da tela não pinta.
+  assert.deepEqual(darwin.args.filter(value => value.startsWith('--window-position=')), ['--window-position=-10000,-10000']);
+  assert.deepEqual(linux.args.filter(value => value.startsWith('--window-position=')), ['--window-position=0,0']);
 
   for (const unsafe of [`${extensionPath},decoy`, `${extensionPath}\0decoy`, `${extensionPath}\ndecoy`, `${extensionPath}\rdecoy`]) {
     assert.throws(() => buildChromeLaunchArgv({ ...common, extensionPath: unsafe, platform: 'darwin' }),
@@ -637,6 +640,7 @@ test('the declared _execute_action shortcut opens one tokenized Side Panel while
         runtimeReadinessReads += 1;
         return { result: { value: runtimeReadinessReads >= 2 } };
       }
+      if (params.expression.includes('chrome.commands.getAll')) return { result: { value: ['⌃⇧A'] } };
       return { result: { value: true } };
     },
   };
@@ -676,6 +680,72 @@ test('the declared _execute_action shortcut opens one tokenized Side Panel while
   assert.equal(panelLaunch.pathname, '/src/panel/index.html');
   assert.deepEqual([...panelLaunch.searchParams.keys()], ['launch']);
   assert.match(panelLaunch.searchParams.get('launch'), /^[A-Za-z0-9_-]{43}$/u);
+});
+
+// Fora do macOS o Chrome não atribui Alt+Shift+A (é um atalho do próprio navegador no Windows e no Linux):
+// o comando fica sem tecla e o painel abre pela ação da extensão na aba ativa. No macOS isso é proibido.
+function unassignedShortcutLaunch(extensionPath) {
+  const extensionId = 'a'.repeat(32);
+  const panelUrl = `chrome-extension://${extensionId}/src/panel/index.html?launch=${'B'.repeat(43)}`;
+  const state = { opened: false, keys: 0, triggered: [] };
+  const harnessPage = { targetId: 'harness', async command(method, params) {
+    if (method !== 'Runtime.evaluate') return {};
+    if (params.expression.includes('__auditaRealTabHarnessV1.run')) {
+      const operation = JSON.parse(/\.run\((\{.*\})\)$/u.exec(params.expression)[1]);
+      return { result: { value: { ok: true, operationId: operation.operationId, tabId: 17, windowId: 4, state: 'active' } } };
+    }
+    if (params.expression.includes('chrome.runtime.getContexts')) {
+      if (params.expression.includes('SIDE_PANEL')) return { result: { value: state.opened ? [
+        { contextType: 'SIDE_PANEL', documentId: 'panel-document', documentUrl: panelUrl },
+      ] : [] } };
+      return { result: { value: [] } };
+    }
+    if (params.expression.includes('chrome.commands.getAll')) return { result: { value: [''] } };
+    return { result: { value: true } };
+  } };
+  const startPage = { tabId: 17, targetId: 'source-page', targetType: 'page', page: { async command(method) {
+    if (method === 'Input.dispatchKeyEvent') state.keys += 1;
+    return method === 'Runtime.evaluate' ? { result: { value: true } } : {};
+  } } };
+  const launch = {
+    extensionId, extensionPath, harnessPage, startPage,
+    browser: { async command(method, params) {
+      if (method === 'Target.getTargets' && params?.filter) return { targetInfos: [
+        { targetId: 'tab-blank', type: 'tab', url: 'about:blank', embedderData: { tabActive: false } },
+        { targetId: 'tab-source', type: 'tab', url: 'http://127.0.0.1:1/p', embedderData: { tabActive: true } },
+      ] };
+      if (method === 'Target.getTargets') return { targetInfos: [
+        { targetId: 'source-page', type: 'page', url: 'http://127.0.0.1:1/p' },
+        ...(state.opened ? [{ targetId: 'panel-target', type: 'page', url: panelUrl }] : []),
+      ] };
+      if (method === 'Extensions.triggerAction') { state.triggered.push(params); state.opened = true; }
+      return {};
+    } },
+    async attachPage(targetId) {
+      assert.equal(targetId, 'panel-target');
+      return { async command(method) {
+        return method === 'Runtime.evaluate' ? { result: { value: { href: panelUrl, readyState: 'complete' } } } : {};
+      } };
+    },
+  };
+  return { launch, state, extensionId };
+}
+
+test('without an assigned shortcut, Linux opens the panel through the extension action on the active tab', async () => {
+  const extensionPath = await realpath(new URL('../../../', import.meta.url).pathname);
+  const { launch, state, extensionId } = unassignedShortcutLaunch(extensionPath);
+  const panel = await openSidePanelFromAction(launch, { platform: 'linux', shortcut: 'Alt+Shift+A' });
+  assert.equal(panel.targetId, 'panel-target');
+  assert.deepEqual(state.triggered, [{ id: extensionId, targetId: 'tab-source' }]);
+  assert.equal(state.keys, 0, 'sem tecla atribuída, nenhum atalho é enviado à página');
+});
+
+test('on macOS an unassigned shortcut is a failure, never a silent switch to the action', async () => {
+  const extensionPath = await realpath(new URL('../../../', import.meta.url).pathname);
+  const { launch, state } = unassignedShortcutLaunch(extensionPath);
+  await assert.rejects(openSidePanelFromAction(launch, { platform: 'darwin', shortcut: 'MacCtrl+Shift+A' }),
+    error => error.code === 'SHORTCUT_NOT_ASSIGNED');
+  assert.deepEqual(state.triggered, []);
 });
 
 test('foundation constants and fixture files remain bounded', async () => {

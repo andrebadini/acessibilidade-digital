@@ -98,10 +98,12 @@ test('publishes a complete privacy policy in Markdown and standalone HTML', asyn
       /controle do usuário/iu,
       /contato/iu,
     ]) assert.match(policy, expectation, `${path}: ${expectation}`);
-    assert.match(policy, /versão (?:da política )?1\.6/iu, path);
+    assert.match(policy, /versão (?:da política )?1\.7/iu, path);
     assert.match(policy, /sidePanel[\s\S]*alarms[\s\S]*contextMenus/iu, path);
     assert.match(policy, /30 dias[\s\S]*primeiro registro[\s\S]*Chrome[\s\S]*executar/iu, path);
-    assert.match(policy, /antes (?:de|das) cada captura[\s\S]*intervalo técnico[\s\S]*não elimina/iu, path);
+    // 1.1.54 removeu a pausa por conteúdo sensível: a política descreve a captura sem pausa e o modo sem pixels.
+    assert.match(policy, /não pausa a auditoria nem pede confirmação[\s\S]*Sem imagens[\s\S]*Nenhum mecanismo elimina/iu, path);
+    assert.doesNotMatch(policy, /pausa a auditoria e exige confirmação|bloqueia aquela captura/iu, path);
     assert.match(policy, /opcional[\s\S]*quatro downloads[\s\S]*parcial/iu, path);
     assert.doesNotMatch(policy, /não executa exclusão automática|no máximo,? 30 dias/iu, path);
     assert.match(policy, /Política de Dados do Usuário da Chrome Web Store[^.]*Uso Limitado/iu, path);

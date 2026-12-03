@@ -12,14 +12,14 @@ body:
     attributes:
       label: Versão da extensão
       description: Veja em chrome://extensions.
-      placeholder: "1.1.63"
+      placeholder: "1.2.1"
     validations:
       required: true
   - type: input
     id: browser
     attributes:
       label: Navegador e sistema
-      placeholder: "Chrome 141, macOS 15"
+      placeholder: "Chrome 152, Windows 11"
     validations:
       required: true
   - type: textarea
