@@ -213,7 +213,7 @@ reprodutível byte a byte: `test/release-package.test.js` compara o hash do ZIP 
 ├── fixtures/            Páginas e auditorias de exemplo
 ├── scripts/             Build, verificação e QA
 ├── store-assets/        Textos, imagens e capturas da Chrome Web Store
-├── release/             Pacote da versão atual (e o pacote revisado da 1.1.15)
+├── release/             Pacote da versão atual
 └── docs/                Guias de uso, política de privacidade e notas de versão
 ```
 

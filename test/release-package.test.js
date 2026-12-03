@@ -12,19 +12,10 @@ const releaseDirectory = fileURLToPath(new URL('../release/', import.meta.url));
 const packageName = 'audita-acessibilidade-1.2.1.zip';
 // The digest of the artifact that is actually delivered. It is recorded here so a source change
 // that was not followed by a rebuild fails the suite: the test builds from the current tree, so a
-// stale release/audita-acessibilidade-1.1.15.zip and a drifted source cannot both stay green.
-// It is checked twice on purpose, against the file in release/ and against the fresh build. The
-// fresh build alone was not enough: an independent review replaced release/audita-acessibilidade-1.1.19.zip
-// with garbage bytes and the suite stayed green, because the digest never touched the delivered
-// file. That is the same hole that let the 1.1.15 artifact be overwritten unnoticed.
+// stale package in release/ and a drifted source cannot both stay green. It is checked twice on
+// purpose, against the file in release/ and against the fresh build: checking only the fresh build
+// once let garbage bytes in release/ pass unnoticed.
 const deliveredPackageSha256 = 'ae9335f242eddfe310b59a2febcb8c4351fb48c19188b92ca4552fdf00097299';
-// The artifact the independent review approved, kept in release/ so the evidence of what was
-// reviewed survives even though the source has moved past it and it is no longer reproducible from
-// HEAD. It stays reconstructible from its own commit, 49d70ca, which was verified by rebuilding.
-const reviewedPackage = Object.freeze({
-  name: 'audita-acessibilidade-1.1.15.zip',
-  sha256: '5619e27d4002620fa61d57d24b06279dbc5a7ace1ec50a3e9b9df0b775b6b03b',
-});
 
 function runBuild(args) {
   return spawnSync(process.execPath, ['scripts/build-release.mjs', ...args], {
@@ -136,9 +127,6 @@ test('builds the public ZIP reproducibly in an isolated temporary directory', as
   assert.equal(second, first);
   assert.deepEqual(await snapshotRelease(), releaseBefore, 'o teste não pode tocar em release/');
 
-  const reviewedPath = join(releaseDirectory, reviewedPackage.name);
-  assert.equal(await digest(reviewedPath), reviewedPackage.sha256,
-    'o artefato revisado precisa permanecer em release/ exatamente como foi aprovado');
   const deliveredPath = join(releaseDirectory, packageName);
   assert.equal(await digest(deliveredPath), deliveredPackageSha256,
     'o arquivo entregue em release/ precisa ser o artefato de hash fixado; conferir só a reconstrução deixa o arquivo entregue sem verificação');
