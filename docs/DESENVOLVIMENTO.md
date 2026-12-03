@@ -52,11 +52,12 @@ Os testes usam o executor nativo do Node (`node:test`). Testes lógicos terminam
 
 | O que rodar | Comando |
 | --- | --- |
-| Só os lógicos (cerca de 1,5 min) | `node --test "test/**/*.test.js"` |
+| Só os lógicos (cerca de 1,5 min; o mesmo plano da CI) | `npm test -- --somente-logicos` |
 | Uma área | `node --test test/core/*.test.js` |
 | Um arquivo | `node --test test/rules/forms.test.js` |
 | Um E2E isolado | `AUDITA_E2E_CHROME="…" node --test test/e2e/sidepanel-flow-mv3.test.mjs` |
 | Tudo (lógicos em paralelo, depois E2E em série) | `AUDITA_E2E_CHROME="…" npm test` |
+| Só os E2E, ou um lote deles | `AUDITA_E2E_CHROME="…" npm test -- --somente-e2e [--lote=N/4]` |
 
 - `npm test` roda `scripts/run-tests.mjs`, que separa os testes em duas fases e devolve o pior resultado. A suíte
   completa leva dezenas de minutos.

@@ -100,10 +100,10 @@ O passo a passo de publicação está em [Lançamento](LANCAMENTO.md#7-política
 - **`package.json`:** `author`, `repository`, `bugs` e `homepage`.
 - **`LICENSE`:** a linha de copyright, só depois de formalizada a transferência. Mantenha o aviso da licença MIT e
   o parágrafo sobre o axe-core.
-- **ID do publicador** em `scripts/publish-webstore.mjs`: hoje é a constante `PUBLISHER_ID`, que pode ser
-  sobrescrita pela variável de ambiente `AUDITA_CWS_PUBLISHER`. Se a CI usar outro nome para essa variável (por
-  exemplo `CWS_PUBLISHER_ID`), siga [CI e automação](CI.md). O ID do item (`ITEM_ID`, variável
-  `AUDITA_CWS_ITEM`) não muda.
+- **ID do publicador** em `scripts/publish-webstore.mjs`: troque o valor padrão de `PUBLISHER_ID` pelo da conta
+  do novo titular, ou informe-o pela variável de ambiente `CWS_PUBLISHER_ID` (no envio pela CI, uma variável do
+  ambiente `chrome-web-store`; veja [CI e automação](CI.md)). O nome antigo `AUDITA_CWS_PUBLISHER` continua aceito.
+  O ID do item não muda com a transferência (`CWS_ITEM_ID`, só se for outro item).
 - **Segredos da publicação pela CI** no ambiente `chrome-web-store`: `CWS_CLIENT_ID`, `CWS_CLIENT_SECRET` e
   `CWS_REFRESH_TOKEN`.
 - **Endereços do repositório antigo:** apesar do redirecionamento, troque-os onde fizer sentido. Para achar:

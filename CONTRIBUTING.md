@@ -39,7 +39,7 @@ O projeto usa o executor nativo do Node (`node:test`), sem etapa de build.
 
 ```sh
 node --test test/core/*.test.js            # testes da área que você mudou
-node --test "test/**/*.test.js"            # todos os testes lógicos
+npm test -- --somente-logicos             # todos os testes lógicos (o mesmo plano da CI)
 AUDITA_VERIFY_SKIP_TESTS=1 npm run verify  # manifesto, CSP, axe empacotado, catálogo e identidade neutra
 ```
 
