@@ -41,10 +41,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Baixar o código
+      - name: Baixar o código (com o histórico inteiro)
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # test/personas/preview-runtime-parity.test.js compara o código atual com um commit antigo
+          # (78ba813); sem o histórico, esse commit não existe na cópia da CI.
+          fetch-depth: 0
 
       - name: Instalar o Node
         uses: actions/setup-node@v7
@@ -131,6 +134,11 @@ jobs:
                 libasound2t64 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libpango-1.0-0 libcups2t64
             fi
           fi
+          # Fontes: um teste de leiaute usa Arial, que no Linux é a Liberation Sans (mesmas medidas).
+          if ! fc-list | grep -q 'Liberation Sans'; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends fonts-liberation
+          fi
           # Tela virtual: os testes abrem o Chrome com janela (a extensão e o painel lateral precisam dela).
           if ! command -v xvfb-run >/dev/null; then
             sudo apt-get update -q
@@ -147,6 +155,24 @@ jobs:
           fi
           "$chrome" --version
           echo "AUDITA_E2E_CHROME=$chrome" >> "$GITHUB_ENV"
+
+      - name: TEMPORÁRIO diagnóstico do atalho no Linux
+        if: matrix.lote == 1
+        run: |
+          cat > "$RUNNER_TEMP/atalho.mjs" <<'EOF'
+          import { realpath } from 'node:fs/promises';
+          const repo = process.argv[2];
+          const h = await import(`${repo}/test/e2e/support/real-chrome.mjs`);
+          const cleanups = [];
+          const t = { after(fn) { cleanups.push(fn); } };
+          try {
+            const fixture = await h.startFixtureServer(t, new Map([['/p', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: '<!doctype html><title>p</title><p>x</p>' }]]));
+            const ext = await h.launchUnpackedExtension(t, { extensionPath: await realpath(repo), startUrl: `${fixture.origin}/p`, chromeBinary: h.resolveRealChromeTestBinary(), expectedMajor: 152 });
+            const harness = await h.openTabHarness(ext);
+            console.log('commands:', JSON.stringify(await h.evaluate(harness, 'chrome.commands.getAll()', { awaitPromise: true })));
+          } finally { for (const fn of cleanups.reverse()) await fn().catch(() => {}); }
+          EOF
+          xvfb-run --auto-servernum --server-args='-screen 0 2560x1440x24' node "$RUNNER_TEMP/atalho.mjs" "$PWD"
 
       - name: E2E em Chrome real, lote ${{ matrix.lote }} de 4
         run: |
