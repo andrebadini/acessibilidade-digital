@@ -1,10 +1,14 @@
 # Audita Acessibilidade — instalar e usar
 
-Guia da versão 1.2.1. A disponibilidade do pacote depende do registro de entrega; este guia não constitui publicação na loja.
+Guia da versão 1.2.1.
 
 ## Instalar ou atualizar, sem login
 
-1. Descompacte o ZIP entregue em uma pasta permanente.
+O caminho mais simples é instalar pela [Chrome Web Store](https://chromewebstore.google.com/detail/audita-acessibilidade/pehaoepmcnngopfknnmlbfdhcimfdccb). As atualizações chegam sozinhas e os passos abaixo não são necessários.
+
+Para instalar pelo pacote ZIP (`release/audita-acessibilidade-<versão>.zip` no repositório):
+
+1. Descompacte o ZIP em uma pasta permanente.
 2. No Chrome, abra `chrome://extensions` e ative **Modo do desenvolvedor**.
 3. Escolha **Carregar sem compactação** e selecione a pasta que contém `manifest.json`.
 4. Confira a versão **1.2.1** e fixe Audita Acessibilidade na barra, se desejar.
@@ -82,7 +86,7 @@ outros textos podem conter dados pessoais. Revise os arquivos antes de compartil
 - **Tema escuro:** o painel, o relatório dentro da extensão, a página de exportação e a leitura por Tab seguem o tema do sistema; não há botão para trocar.
 - **Outra URL:** informe o endereço e escolha o modo de evidência. O endereço é aberto em uma aba temporária inativa, removida ao final.
 - **Lote de páginas:** informe de 2 a 20 URLs, uma por linha. O resultado é consolidado; não há descoberta ilimitada de links. Cada página é aberta em aba temporária inativa.
-- **Personas:** leitor de tela com prévia falada/legenda, acromatopsia e navegação por teclado. São apoios de teste, não substitutos da experiência real de uma pessoa com deficiência. Use os controles de encerramento e Escape quando disponível.
+- **Personas:** no painel, em **Simular experiência**, escolha **Leitura simulada** (prévia falada e legenda do que um leitor de tela anunciaria), **Acromatopsia** (página em tons de cinza) ou **Somente teclado**. São apoios de teste, não substitutos da experiência real de uma pessoa com deficiência. Use os controles de encerramento e Escape quando disponível.
 - **Revisão guiada (revisão humana):** no relatório aberto pela extensão, a verificação guiada reúne as perguntas que dependem do seu olhar, em linguagem simples e agrupadas pelo que você vê (página inteira, imagens, links, botões, formulários, teclado, cores, texto, organização, mídia e tempo). Os requisitos (obrigatórios) vêm primeiro; as recomendações ficam numa segunda parte, opcional. Veja a seção abaixo.
 
 ## Revisão guiada e constatações por item
@@ -102,7 +106,7 @@ As **Constatações por item da ABNT** e a **Matriz ABNT NBR 17225** mostram a s
 
 Falhas detectadas, recomendações/alertas e suspeitas concretas são distintos. As perguntas gerais ainda não respondidas aparecem só como uma linha com a contagem e não contam como problema da página. Resultados positivos valem apenas para o que foi observado.
 
-**Cobertura automática** mede conclusões automáticas do motor próprio sobre seu inventário. O **índice técnico** considera os testes aplicáveis concluídos desse motor; não inclui todas as revisões ou regras axe. As fórmulas estão explicadas no relatório. Nenhum deles representa certificação, nota oficial da ABNT ou determinação de multa.
+**Cobertura automática** mede quantos testes do motor próprio chegaram a uma conclusão automática; o relatório mostra a conta (quantos testes, de quantos). Ela não é nota e não representa certificação, nota oficial da ABNT ou determinação de multa.
 
 Requisitos e recomendações ABNT são identificados separadamente. Contraste ampliado abaixo da recomendação não demonstra, sozinho, falha no contraste mínimo. Anúncios de leitor de tela são estimativas e podem variar entre programas e configurações. Casos não observáveis continuam sujeitos a revisão humana.
 
