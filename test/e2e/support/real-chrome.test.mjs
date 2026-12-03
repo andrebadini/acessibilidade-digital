@@ -151,6 +151,9 @@ test('Chrome launch argv is closed, canonical and isolates the macOS Keychain', 
   assert.equal(linux.args.filter(value => value === '--use-mock-keychain').length, 0);
   assert.equal(linux.args.filter(value => value.startsWith('--load-extension=')).length, 1);
   assert.equal(linux.args.filter(value => value.startsWith('--disable-extensions-except=')).length, 1);
+  // Fora da tela no macOS; no canto da tela (virtual) no Linux, onde uma janela fora da tela não pinta.
+  assert.deepEqual(darwin.args.filter(value => value.startsWith('--window-position=')), ['--window-position=-10000,-10000']);
+  assert.deepEqual(linux.args.filter(value => value.startsWith('--window-position=')), ['--window-position=0,0']);
 
   for (const unsafe of [`${extensionPath},decoy`, `${extensionPath}\0decoy`, `${extensionPath}\ndecoy`, `${extensionPath}\rdecoy`]) {
     assert.throws(() => buildChromeLaunchArgv({ ...common, extensionPath: unsafe, platform: 'darwin' }),

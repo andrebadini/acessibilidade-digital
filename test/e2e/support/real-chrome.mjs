@@ -112,7 +112,11 @@ export function buildChromeLaunchArgv(raw = {}) {
     '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--no-proxy-server', '--remote-debugging-pipe',
     '--enable-unsafe-extension-debugging',
     ...(raw.platform === 'darwin' ? ['--use-mock-keychain'] : []),
-    '--window-position=-10000,-10000', `--window-size=${raw.viewport.width},${raw.viewport.height}`,
+    // No macOS a janela fica fora da tela para não atrapalhar quem usa o computador. No Linux (X11) uma
+    // janela inteira fora da tela não recebe quadros: animações param e as capturas de tela falham. Lá os
+    // testes rodam numa tela virtual (xvfb-run, ver docs/CI.md), então a janela fica no canto da tela.
+    raw.platform === 'linux' ? '--window-position=0,0' : '--window-position=-10000,-10000',
+    `--window-size=${raw.viewport.width},${raw.viewport.height}`,
     `--user-data-dir=${raw.userDataDir}`,
     ...(raw.deviceScaleFactor === undefined ? [] : [`--force-device-scale-factor=${raw.deviceScaleFactor}`]),
     `--disable-extensions-except=${raw.extensionPath}`,

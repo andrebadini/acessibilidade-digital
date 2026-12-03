@@ -20,9 +20,10 @@ on:
 permissions:
   contents: read
 
-# Um push novo no mesmo ramo cancela a execução anterior, que já ficou velha.
+# Um push novo no mesmo ramo cancela a execução anterior, que já ficou velha. O nome do workflow entra no
+# grupo para que a CI chamada pelo release.yml não cancele, nem seja cancelada por, uma CI comum.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -33,7 +34,7 @@ env:
   CFT_VERSION: '152.0.7977.64'
   # SHA-256 do chrome-linux64.zip acima, conferido depois de cada download (um arquivo diferente
   # do esperado interrompe o job). Ao trocar a versão, troque também este valor.
-  CFT_SHA256: ''
+  CFT_SHA256: '8b592f066af71f054aab2cc80fc26f73c775c6d44ebb99d16ade924b24756c2e'
 
 jobs:
   verificacao:
@@ -93,9 +94,11 @@ jobs:
       - name: Instalar dependências de desenvolvimento
         run: npm ci --no-audit --no-fund
 
+      # O cache é recuperado e salvo em passos separados para que o Chrome baixado fique guardado mesmo
+      # quando algum teste falha (o actions/cache comum só salva quando o job inteiro passa).
       - name: Recuperar o Chrome for Testing do cache
         id: cache-chrome
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/audita-cft/linux64-${{ env.CFT_VERSION }}
           key: chrome-for-testing-linux64-${{ env.CFT_VERSION }}-${{ env.CFT_SHA256 }}
@@ -111,12 +114,21 @@ jobs:
             "https://storage.googleapis.com/chrome-for-testing-public/$CFT_VERSION/linux64/chrome-linux64.zip"
           obtido=$(sha256sum "$RUNNER_TEMP/chrome-linux64.zip" | cut -d' ' -f1)
           echo "SHA-256 do download: $obtido"
-          if [ -n "$CFT_SHA256" ] && [ "$obtido" != "$CFT_SHA256" ]; then
+          if [ "$obtido" != "$CFT_SHA256" ]; then
             echo "::error::O chrome-linux64.zip baixado não é o esperado (CFT_SHA256 no ci.yml)."
             exit 1
           fi
           unzip -q "$RUNNER_TEMP/chrome-linux64.zip" -d "$destino"
           rm "$RUNNER_TEMP/chrome-linux64.zip"
+
+      - name: Guardar o Chrome for Testing no cache
+        if: steps.cache-chrome.outputs.cache-hit != 'true'
+        # Os quatro lotes podem tentar salvar ao mesmo tempo; só um consegue e os outros só avisam.
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/audita-cft/linux64-${{ env.CFT_VERSION }}
+          key: chrome-for-testing-linux64-${{ env.CFT_VERSION }}-${{ env.CFT_SHA256 }}
 
       - name: Preparar o sistema para o Chrome (bibliotecas, tela virtual e sandbox)
         run: |
@@ -156,28 +168,13 @@ jobs:
           "$chrome" --version
           echo "AUDITA_E2E_CHROME=$chrome" >> "$GITHUB_ENV"
 
-      - name: TEMPORÁRIO diagnóstico do atalho no Linux
-        if: matrix.lote == 1
-        run: |
-          cat > "$RUNNER_TEMP/atalho.mjs" <<'EOF'
-          import { realpath } from 'node:fs/promises';
-          const repo = process.argv[2];
-          const h = await import(`${repo}/test/e2e/support/real-chrome.mjs`);
-          const cleanups = [];
-          const t = { after(fn) { cleanups.push(fn); } };
-          try {
-            const fixture = await h.startFixtureServer(t, new Map([['/p', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: '<!doctype html><title>p</title><p>x</p>' }]]));
-            const ext = await h.launchUnpackedExtension(t, { extensionPath: await realpath(repo), startUrl: `${fixture.origin}/p`, chromeBinary: h.resolveRealChromeTestBinary(), expectedMajor: 152 });
-            const harness = await h.openTabHarness(ext);
-            console.log('commands:', JSON.stringify(await h.evaluate(harness, 'chrome.commands.getAll()', { awaitPromise: true })));
-          } finally { for (const fn of cleanups.reverse()) await fn().catch(() => {}); }
-          EOF
-          xvfb-run --auto-servernum --server-args='-screen 0 2560x1440x24' node "$RUNNER_TEMP/atalho.mjs" "$PWD"
-
       - name: E2E em Chrome real, lote ${{ matrix.lote }} de 4
         run: |
           node scripts/run-tests.mjs --listar --somente-e2e --lote=${{ matrix.lote }}/4
-          xvfb-run --auto-servernum --server-args='-screen 0 2560x1440x24' \
+          # Tela virtual grande, em cores reais (24 bits). O harness põe a janela do Chrome no canto superior
+          # esquerdo; o ponteiro do mouse da tela virtual nasce no centro (2048,1536), fora de qualquer janela
+          # dos testes (a maior tem 2560x1300), para não deixar elementos da página em estado de hover.
+          xvfb-run --auto-servernum --server-args='-screen 0 4096x3072x24' \
             npm test -- --somente-e2e --lote=${{ matrix.lote }}/4
 
   pacote:
