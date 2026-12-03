@@ -23,7 +23,7 @@ const INSTALLATION = 'A'.repeat(22);
 const DOCUMENT = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Densidade de sinais</title>
 <style>
   html, body { margin: 0; }
-  body { font: 14px/1.2 system-ui, sans-serif; }
+  body { font: 14px/1.2 Arial, "Liberation Sans", sans-serif; }
   main { display: grid; grid-template-columns: repeat(20, 48px); }
   button { width: 32px; height: 16px; }
   span { display: block; width: 44px; height: 14px; }
