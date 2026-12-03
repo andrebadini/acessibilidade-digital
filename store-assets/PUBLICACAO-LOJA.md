@@ -81,3 +81,30 @@ fala literal de tecnologia assistiva ou como certificação de conformidade.
 4. Diferencie “enviado para revisão” de “publicado”. O resultado depende da análise da loja; confirme a
    disponibilidade da página pública antes de anunciar a publicação.
 5. Nos próximos envios, use uma versão de manifesto maior que a versão já enviada/aceita pelo console.
+
+## Envio pela API de publicação
+
+O console da loja não aceita automação (o Chrome bloqueia scripts nas páginas da galeria). Para trocar o
+pacote e pedir a publicação sem abrir o console, use `scripts/publish-webstore.mjs`, que fala com a API de
+publicação da Chrome Web Store (V2). A API **não** altera descrição, capturas nem respostas de privacidade:
+esses campos continuam no console.
+
+Preparação, uma única vez:
+
+1. No Google Cloud, projeto `audita-publicacao-loja`: Chrome Web Store API ativada, tela de consentimento
+   OAuth do tipo “Externo” e um cliente OAuth do tipo “App para computador”.
+2. `node scripts/publish-webstore.mjs setup` — pede o ID e o segredo do cliente e grava os dois no Chaveiro
+   do macOS (serviço `audita-cws`). Nada disso entra no repositório.
+3. `node scripts/publish-webstore.mjs login` — abre o navegador para autorizar com a conta dona do item e
+   grava o token de renovação no Chaveiro.
+
+Enquanto a tela de consentimento estiver em “Teste”, o Google expira o token de renovação em 7 dias e o
+`login` precisa ser refeito a cada versão. Para evitar isso, publique o app OAuth (“Em produção”) em
+Google Auth Platform → Público-alvo; para uso próprio não é preciso verificação, só aceitar o aviso de
+“app não verificado” no login.
+
+A cada versão, depois de `npm run build:release`:
+
+- `node scripts/publish-webstore.mjs status` — versão publicada e versão em revisão;
+- `node scripts/publish-webstore.mjs release` — envia `release/audita-acessibilidade-<versão>.zip` e pede a
+  publicação (ou `upload` e `publish` separados, quando houver campos a ajustar no console entre um e outro).
